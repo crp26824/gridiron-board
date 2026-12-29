@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>GridironBoard v4.2 — Downfield Scouting Whiteboard</title>
+  <title>GridironBoard v4.3 — Downfield Scouting Whiteboard</title>
   <style>
     :root {
       --bg-shell: #0f172a;
@@ -306,7 +306,7 @@
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="brand">Gridiron<span>Board</span> <span style="color:var(--muted);font-weight:600;">v4.2</span></div>
+      <div class="brand">Gridiron<span>Board</span> <span style="color:var(--muted);font-weight:600;">v4.3</span></div>
       <button class="btn" id="toggleDockBtn">Players ◂/▸</button>
       <div class="sep"></div>
       <button class="btn" id="themeBtn">Turf</button>
@@ -422,7 +422,7 @@
 
   <script>
     (function () {
-      const STORAGE_KEY = 'gridironboard_v4_2_plays_v1';
+      const STORAGE_KEY = 'gridironboard_v4_3_plays_v1';
       const DEF_POSITIONS = ['DE', 'DT', 'NT', 'LB', 'MLB', 'OLB', 'CB', 'S', 'FS'];
       const OFF_POSITIONS = ['LT', 'LG', 'C', 'RG', 'RT', 'TE', 'WR', 'QB', 'RB', 'FB'];
       const LOS_NORM_Y = 0.58;
@@ -522,9 +522,28 @@
 
       function getFieldRect() {
         const { w, h } = canvasSize;
-        const padX = Math.max(18, w * 0.08);
-        const padY = Math.max(16, h * 0.04);
-        return { x: padX, y: padY, w: w - padX * 2, h: h - padY * 2 };
+        const padX = Math.max(12, w * 0.04);
+        const padY = Math.max(14, h * 0.04);
+        const availW = Math.max(200, w - padX * 2);
+        const availH = Math.max(180, h - padY * 2);
+
+        const targetRatio = w >= h ? 1.15 : 0.92;
+        let fw = availW;
+        let fh = fw / targetRatio;
+
+        if (fh > availH) {
+          fh = availH;
+          fw = fh * targetRatio;
+        }
+
+        const x = (w - fw) / 2;
+        const y = padY + Math.max(0, (availH - fh) * 0.15);
+        return { x, y, w: fw, h: fh };
+      }
+
+      function getPlayerRadius() {
+        const f = getFieldRect();
+        return Math.max(12.5, Math.min(17, f.w * 0.045));
       }
 
       function normToPx(nx, ny) {
@@ -554,7 +573,8 @@
       }
 
       function findPlayerAt(px, py, isTouch) {
-        const hitR = isTouch ? 34 : 26;
+        const r = getPlayerRadius();
+        const hitR = isTouch ? Math.max(32, r + 15) : Math.max(24, r + 8);
         for (let i = state.players.length - 1; i >= 0; i--) {
           const p = state.players[i];
           const pos = normToPx(p.x, p.y);
@@ -717,7 +737,7 @@
       function drawPlayer(p) {
         const pos = normToPx(p.x, p.y);
         const f = getFieldRect();
-        const r = 17;
+        const r = getPlayerRadius();
         const isHover = p.id === hoverPlayerId;
         const isDragging = activeDrag && activeDrag.type === 'player' && activeDrag.playerId === p.id;
         const isEditing = p.id === state.editingPlayerId;
@@ -740,7 +760,7 @@
           ctx.strokeStyle = '#fde047';
           ctx.lineWidth = 3;
           ctx.beginPath();
-          ctx.arc(pos.x, pos.y, r + 6, 0, Math.PI * 2);
+          ctx.arc(pos.x, pos.y, r + 5, 0, Math.PI * 2);
           ctx.stroke();
         }
 
@@ -766,10 +786,10 @@
         }
 
         ctx.fillStyle = '#ffffff';
-        ctx.font = '800 10px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.font = '800 ' + Math.max(8.5, Math.round(r * 0.58)) + 'px -apple-system, BlinkMacSystemFont, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(p.label || '', pos.x, pos.y + (p.team === 'def' ? 5 : 0.5));
+        ctx.fillText(p.label || '', pos.x, pos.y + (p.team === 'def' ? r * 0.28 : 0.5));
         ctx.restore();
       }
 
@@ -1069,28 +1089,28 @@
         state.meta = { title: 'Wing-T Jet Sweep vs 4-3', look: '2nd & 5, Balanced TE', notes: 'Watch pulling guard and WR crack block.' };
         syncMetaInputs();
         state.players = [
-          { id: 'o1', team: 'off', label: 'LT', x: 0.25, y: LOS_NORM_Y },
-          { id: 'o2', team: 'off', label: 'LG', x: 0.375, y: LOS_NORM_Y },
+          { id: 'o1', team: 'off', label: 'LT', x: 0.34, y: LOS_NORM_Y },
+          { id: 'o2', team: 'off', label: 'LG', x: 0.42, y: LOS_NORM_Y },
           { id: 'o3', team: 'off', label: 'C',  x: 0.50, y: LOS_NORM_Y },
-          { id: 'o4', team: 'off', label: 'RG', x: 0.625, y: LOS_NORM_Y },
-          { id: 'o5', team: 'off', label: 'RT', x: 0.75, y: LOS_NORM_Y },
-          { id: 'o6', team: 'off', label: 'TE', x: 0.875, y: LOS_NORM_Y },
-          { id: 'o7', team: 'off', label: 'WR', x: 0.125, y: LOS_NORM_Y },
+          { id: 'o4', team: 'off', label: 'RG', x: 0.58, y: LOS_NORM_Y },
+          { id: 'o5', team: 'off', label: 'RT', x: 0.66, y: LOS_NORM_Y },
+          { id: 'o6', team: 'off', label: 'TE', x: 0.75, y: LOS_NORM_Y },
+          { id: 'o7', team: 'off', label: 'WR', x: 0.12, y: LOS_NORM_Y },
           { id: 'o8', team: 'off', label: 'QB', x: 0.50, y: 0.70 },
-          { id: 'o9', team: 'off', label: 'RB', x: 0.583, y: 0.80 },
-          { id: 'd1', team: 'def', label: 'DE', x: 0.29, y: 0.50 },
-          { id: 'd2', team: 'def', label: 'DT', x: 0.416, y: 0.50 },
-          { id: 'd3', team: 'def', label: 'DT', x: 0.583, y: 0.50 },
-          { id: 'd4', team: 'def', label: 'DE', x: 0.708, y: 0.50 },
-          { id: 'd5', team: 'def', label: 'LB', x: 0.375, y: 0.40 },
+          { id: 'o9', team: 'off', label: 'RB', x: 0.58, y: 0.80 },
+          { id: 'd1', team: 'def', label: 'DE', x: 0.34, y: 0.50 },
+          { id: 'd2', team: 'def', label: 'DT', x: 0.44, y: 0.50 },
+          { id: 'd3', team: 'def', label: 'DT', x: 0.56, y: 0.50 },
+          { id: 'd4', team: 'def', label: 'DE', x: 0.66, y: 0.50 },
+          { id: 'd5', team: 'def', label: 'LB', x: 0.38, y: 0.40 },
           { id: 'd6', team: 'def', label: 'MLB',x: 0.50, y: 0.40 },
-          { id: 'd7', team: 'def', label: 'LB', x: 0.625, y: 0.40 },
-          { id: 'd8', team: 'def', label: 'CB', x: 0.125, y: 0.45 },
-          { id: 'd9', team: 'def', label: 'CB', x: 0.875, y: 0.45 },
+          { id: 'd7', team: 'def', label: 'LB', x: 0.62, y: 0.40 },
+          { id: 'd8', team: 'def', label: 'CB', x: 0.12, y: 0.45 },
+          { id: 'd9', team: 'def', label: 'CB', x: 0.88, y: 0.45 },
           { id: 'd10',team: 'def', label: 'S',  x: 0.50, y: 0.20 }
         ];
         state.strokes = [
-          { id: 's1', tool: 'motion', width: 3, points: [{ x: 0.125, y: 0.68 }, { x: 0.52, y: 0.65 }, { x: 0.88, y: 0.54 }] },
+          { id: 's1', tool: 'motion', width: 3, points: [{ x: 0.12, y: 0.68 }, { x: 0.52, y: 0.65 }, { x: 0.88, y: 0.54 }] },
           { id: 's2', tool: 'run',    width: 3, points: [{ x: 0.50, y: 0.70 }, { x: 0.78, y: 0.63 }, { x: 0.92, y: 0.32 }] }
         ];
         pushHistory(); render();
