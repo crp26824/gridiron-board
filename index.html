@@ -365,4 +365,100 @@
         <div class="dock-title">Custom Plug</div>
         <div class="custom-row">
           <input class="custom-input" id="customLabel" maxlength="5" placeholder="LBL" />
-          <button class="btn" id="armDefCustom" style="padding:0
+          <button class="btn" id="armDefCustom" style="padding:0 6px;">▲</button>
+          <button class="btn" id="armOffCustom" style="padding:0 6px;">●</button>
+        </div>
+
+        <label class="stay-toggle">
+          <input type="checkbox" id="stayInPlace" />
+          Stay in Place Mode
+        </label>
+      </aside>
+
+      <main class="stage" id="stage">
+        <canvas id="board"></canvas>
+
+        <div class="bottom-bar" id="bottomBar">
+          <button class="tool-btn active" data-tool="move">Move (V)</button>
+          <button class="tool-btn" data-tool="run"><span class="swatch" style="background:#ef4444;"></span>Run</button>
+          <button class="tool-btn" data-tool="pass"><span class="swatch" style="background:#facc15;"></span>Pass</button>
+          <button class="tool-btn" data-tool="block"><span class="swatch" style="background:#ffffff;"></span>Block</button>
+          <button class="tool-btn" data-tool="motion"><span class="swatch" style="background:#c084fc;"></span>Motion</button>
+          <button class="tool-btn" data-tool="option"><span class="swatch" style="background:#22d3ee;"></span>Option</button>
+          <button class="tool-btn" data-tool="blitz"><span class="swatch" style="background:#fb923c;"></span>Blitz</button>
+          <button class="tool-btn" data-tool="zone"><span class="swatch" style="background:rgba(56,189,248,0.6);"></span>Zone</button>
+          <button class="tool-btn" data-tool="eraser">Eraser</button>
+          <button class="tool-btn" id="modeToggleBtn">Freehand</button>
+          <div class="width-wrap">
+            <span>W</span>
+            <input type="range" id="strokeWidth" min="2" max="9" value="3" />
+          </div>
+        </div>
+
+        <div class="popover" id="popover">
+          <div class="popover-row">
+            <input id="popLabel" maxlength="5" placeholder="Label" />
+            <button class="btn" id="popSave">OK</button>
+          </div>
+          <div class="nudge-grid">
+            <button class="btn" id="nudgeLeft" title="Nudge left">◀</button>
+            <button class="btn" id="nudgeUp" title="Nudge upfield">▲</button>
+            <button class="btn" id="nudgeDown" title="Nudge backfield">▼</button>
+            <button class="btn" id="nudgeRight" title="Nudge right">▶</button>
+          </div>
+          <div class="popover-row">
+            <button class="btn" id="popAlignLos" style="flex:1;">Align LOS</button>
+            <button class="btn" id="popTeam" style="flex:1;">Team</button>
+          </div>
+          <div class="popover-row">
+            <button class="btn danger" id="popDelete" style="flex:1;">Delete</button>
+          </div>
+        </div>
+
+        <aside class="drawer" id="drawer">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>Scouting Notes &amp; Playbook</strong>
+            <button class="btn" id="closeDrawerBtn">✕</button>
+          </div>
+          <label>Play / Look Title
+            <input id="playTitle" placeholder="e.g. Wing-T Jet Sweep vs 4-3" />
+          </label>
+          <label>Down / Distance / Formation
+            <input id="playLook" placeholder="e.g. 2nd & 5, Balanced TE" />
+          </label>
+          <label>Tells &amp; Keys
+            <textarea id="playNotes" placeholder="RB alignment, guard stance, motion cue..."></textarea>
+          </label>
+          <div style="display:flex;gap:6px;">
+            <button class="btn active" id="savePlayBtn" style="flex:1;justify-content:center;">Save Play</button>
+            <button class="btn" id="newBlankBtn">Blank</button>
+          </div>
+          <div class="dock-title" style="margin-top:4px;">Saved Plays (Local)</div>
+          <div class="saved-list" id="savedList"></div>
+        </aside>
+      </main>
+    </div>
+
+    <section class="print-sheet" id="printSheet" aria-hidden="true">
+      <div class="print-header">
+        <div class="print-title" id="printTitle">GridironBoard Play</div>
+        <div class="print-meta" id="printMeta"></div>
+      </div>
+      <img class="print-board" id="printImg" alt="Play diagram" />
+      <div class="print-notes" id="printNotes"></div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      function showFatalError(msg) {
+        try {
+          document.body.innerHTML = '<pre style="color:#fecaca;background:#450a0a;padding:16px;white-space:pre-wrap;font-family:monospace;">GridironBoard error: ' + String(msg) + '</pre>';
+        } catch {}
+      }
+      window.addEventListener('error', (e) => showFatalError(e.message || e.error));
+      window.addEventListener('unhandledrejection', (e) => showFatalError(e.reason && e.reason.message ? e.reason.message : e.reason));
+
+      const STORAGE_KEY = 'gridironboard_v4_1_plays_v1';
+      const DEF_POSITIONS = ['DE', 'DT', 'NT', 'LB', 'MLB', 'OLB', 'CB', 'S', 'FS'];
+      const OFF_POSITIONS = ['LT', 'LG', 'C
