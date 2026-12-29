@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>GridironBoard v4.4 — Downfield Scouting Whiteboard</title>
+  <title>GridironBoard v4.5 — Downfield Scouting Whiteboard</title>
   <style>
     :root {
       --bg-shell: #0f172a;
@@ -16,6 +16,7 @@
       --muted: #94a3b8;
       --accent: #38bdf8;
       --warn: #f59e0b;
+      --ink-accent: #a78bfa;
       --topbar-h: 44px;
       --dock-w: 168px;
     }
@@ -74,6 +75,7 @@
       gap: 5px;
     }
     .btn.active { background: #0ea5e9; border-color: #38bdf8; color: #082f49; }
+    .btn.ink-active { background: #7c3aed; border-color: #c4b5fd; color: #ffffff; }
     .btn.danger:hover { border-color: #ef4444; color: #fca5a5; }
     .btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
@@ -94,6 +96,11 @@
       background: rgba(245, 158, 11, 0.2);
       color: #fde68a;
       border-color: rgba(245, 158, 11, 0.6);
+    }
+    .status-pill.ink {
+      background: rgba(139, 92, 246, 0.24);
+      color: #ddd6fe;
+      border-color: rgba(196, 181, 253, 0.6);
     }
 
     .workspace { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
@@ -158,6 +165,25 @@
     canvas#board { display: block; width: 100%; height: 100%; cursor: grab; }
     canvas#board.placing, canvas#board.drawing { cursor: crosshair; }
     canvas#board.dragging { cursor: grabbing; }
+
+    .ink-bar {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid #8b5cf6;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+      z-index: 23;
+      max-width: calc(100% - 16px);
+      overflow-x: auto;
+    }
+    .ink-bar.open { display: flex; }
 
     .bottom-bar {
       position: absolute;
@@ -286,7 +312,7 @@
         color: #0f172a !important;
         touch-action: auto !important;
       }
-      .topbar, .dock, .bottom-bar, .popover, .drawer { display: none !important; }
+      .topbar, .dock, .bottom-bar, .ink-bar, .popover, .drawer { display: none !important; }
       .print-sheet { display: flex !important; flex-direction: column; gap: 10px; width: 100%; }
       .print-header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #0f172a; padding-bottom: 6px; }
       .print-title { font-size: 20px; font-weight: 800; }
@@ -306,12 +332,13 @@
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="brand">Gridiron<span>Board</span> <span style="color:var(--muted);font-weight:600;">v4.4</span></div>
+      <div class="brand">Gridiron<span>Board</span> <span style="color:var(--muted);font-weight:600;">v4.5</span></div>
       <button class="btn" id="toggleDockBtn">Players ◂/▸</button>
       <div class="sep"></div>
       <button class="btn" id="themeBtn">Turf</button>
       <button class="btn" id="viewBtn">Tight Box</button>
       <button class="btn active" id="snapBtn">Snap: ON</button>
+      <button class="btn" id="inkModeBtn" title="Draw stylus ink and convert into tokens">Ink → Tokens</button>
       <button class="btn" id="zoomOutBtn" title="Zoom out">−</button>
       <button class="btn" id="zoomResetBtn" title="Reset zoom">100%</button>
       <button class="btn" id="zoomInBtn" title="Zoom in">+</button>
@@ -330,7 +357,7 @@
 
     <div class="workspace">
       <aside class="dock" id="dock">
-        <div class="dock-title">Defense (▲ Red)</div>
+        <div class="dock-title">Defense (▼ Red)</div>
         <div class="chip-grid" id="defChips"></div>
 
         <div class="dock-title">Offense (● Blue)</div>
@@ -339,7 +366,7 @@
         <div class="dock-title">Custom Plug</div>
         <div class="custom-row">
           <input class="custom-input" id="customLabel" maxlength="5" placeholder="LBL" />
-          <button class="btn" id="armDefCustom" style="padding:0 6px;">▲</button>
+          <button class="btn" id="armDefCustom" style="padding:0 6px;">▼</button>
           <button class="btn" id="armOffCustom" style="padding:0 6px;">●</button>
         </div>
 
@@ -351,6 +378,18 @@
 
       <main class="stage" id="stage">
         <canvas id="board"></canvas>
+
+        <div class="ink-bar" id="inkBar">
+          <span style="font-size:11px;font-weight:700;color:#ddd6fe;">Stylus Ink:</span>
+          <button class="btn active" id="inkTeamDef">▼ Def</button>
+          <button class="btn" id="inkTeamOff">● Off</button>
+          <label class="stay-toggle" style="color:#e2e8f0;">
+            <input type="checkbox" id="autoConvertInk" checked />
+            Auto-Convert
+          </label>
+          <button class="btn ink-active" id="convertInkBtn">Convert Now</button>
+          <button class="btn danger" id="clearInkBtn">Clear Ink</button>
+        </div>
 
         <div class="bottom-bar" id="bottomBar">
           <button class="tool-btn active" data-tool="move">Move (V)</button>
@@ -425,7 +464,7 @@
 
   <script>
     (function () {
-      const STORAGE_KEY = 'gridironboard_v4_4_plays_v1';
+      const STORAGE_KEY = 'gridironboard_v4_5_plays_v1';
       const DEF_POSITIONS = ['DE', 'DT', 'NT', 'LB', 'MLB', 'OLB', 'CB', 'S', 'FS'];
       const OFF_POSITIONS = ['LT', 'LG', 'C', 'RG', 'RT', 'TE', 'WR', 'QB', 'RB', 'FB'];
       const LOS_NORM_Y = 0.58;
@@ -446,6 +485,9 @@
         theme: 'board',
         view: 'full',
         snap: true,
+        inkMode: false,
+        inkTeam: 'def',
+        autoConvertInk: true,
         zoom: 1,
         panX: 0,
         panY: 0,
@@ -456,6 +498,7 @@
         stayInPlace: false,
         players: [],
         strokes: [],
+        inkStrokes: [],
         history: [],
         historyIndex: -1,
         meta: { title: '', look: '', notes: '' },
@@ -469,6 +512,7 @@
       const dock = document.getElementById('dock');
       const drawer = document.getElementById('drawer');
       const popover = document.getElementById('popover');
+      const inkBar = document.getElementById('inkBar');
       const statusPill = document.getElementById('statusPill');
 
       let canvasSize = { w: 960, h: 540, dpr: 1 };
@@ -626,23 +670,83 @@
         return null;
       }
 
+      function guessPositionLabel(team, nx, ny) {
+        if (team === 'def') {
+          if (ny < 0.30) return 'S';
+          if (ny < 0.46) return nx < 0.22 || nx > 0.78 ? 'CB' : 'LB';
+          if (nx < 0.18 || nx > 0.82) return 'CB';
+          if (nx < 0.36 || nx > 0.64) return 'DE';
+          return 'DT';
+        }
+        if (ny > 0.74) return 'RB';
+        if (ny > 0.64) return 'QB';
+        if (nx < 0.20 || nx > 0.80) return 'WR';
+        if (nx < 0.31 || nx > 0.69) return 'TE';
+        if (Math.abs(nx - 0.50) < 0.04) return 'C';
+        if (nx < 0.50) return nx < 0.41 ? 'LT' : 'LG';
+        return nx > 0.59 ? 'RT' : 'RG';
+      }
+
+      function convertInkStrokes(strokesToConvert) {
+        const list = strokesToConvert || state.inkStrokes;
+        if (!list.length) return false;
+        let added = 0;
+        for (const stroke of list) {
+          const pts = stroke.points || [];
+          if (!pts.length) continue;
+          let sumX = 0, sumY = 0;
+          for (const pt of pts) { sumX += pt.x; sumY += pt.y; }
+          const rawX = sumX / pts.length;
+          const rawY = sumY / pts.length;
+          const snapped = snapCoord(rawX, rawY);
+          const team = stroke.team || state.inkTeam;
+          const created = {
+            id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            team,
+            label: guessPositionLabel(team, snapped.nx, snapped.ny),
+            x: snapped.nx,
+            y: snapped.ny
+          };
+          state.players.push(created);
+          state.selectedPlayerId = created.id;
+          added++;
+        }
+        if (strokesToConvert) {
+          state.inkStrokes = [];
+        } else {
+          state.inkStrokes = [];
+        }
+        if (added > 0) {
+          pushHistory();
+          render();
+          return true;
+        }
+        return false;
+      }
+
       function setStatus() {
         closePopover();
         canvas.classList.remove('placing', 'drawing', 'dragging');
-        if (state.armedPlayer) {
+        statusPill.classList.remove('arming', 'ink');
+        inkBar.classList.toggle('open', state.inkMode);
+        document.getElementById('inkModeBtn').classList.toggle('ink-active', state.inkMode);
+
+        if (state.inkMode) {
+          statusPill.textContent = 'INK → ' + state.inkTeam.toUpperCase();
+          statusPill.classList.add('ink');
+          canvas.classList.add('drawing');
+        } else if (state.armedPlayer) {
           statusPill.textContent = 'PLUG ' + state.armedPlayer.team.toUpperCase() + ' ' + state.armedPlayer.label;
           statusPill.classList.add('arming');
           canvas.classList.add('placing');
         } else if (state.tool === 'move') {
           statusPill.textContent = 'MOVE (V)';
-          statusPill.classList.remove('arming');
         } else {
           statusPill.textContent = state.tool.toUpperCase() + ' (' + (state.freehand ? 'FREE' : 'LINE') + ')';
-          statusPill.classList.remove('arming');
           canvas.classList.add('drawing');
         }
         document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => {
-          btn.classList.toggle('active', !state.armedPlayer && btn.dataset.tool === state.tool);
+          btn.classList.toggle('active', !state.inkMode && !state.armedPlayer && btn.dataset.tool === state.tool);
         });
         document.querySelectorAll('.chip').forEach(ch => {
           ch.classList.toggle('armed', !!(state.armedPlayer && ch.dataset.team === state.armedPlayer.team && ch.dataset.label === state.armedPlayer.label));
@@ -777,6 +881,22 @@
         ctx.restore();
       }
 
+      function drawInkStroke(s) {
+        const pts = (s.points || []).map(p => normToPx(p.x, p.y));
+        if (!pts.length) return;
+        ctx.save();
+        ctx.strokeStyle = s.team === 'off' ? '#60a5fa' : '#f87171';
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       function drawPlayer(p) {
         const pos = normToPx(p.x, p.y);
         const f = getFieldRect();
@@ -808,13 +928,14 @@
         }
 
         if (p.team === 'def') {
+          // Point faces downward toward the LOS so players can read gap assignments
           ctx.fillStyle = '#dc2626';
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.moveTo(pos.x, pos.y - r - 2);
-          ctx.lineTo(pos.x + r + 2, pos.y + r - 1);
-          ctx.lineTo(pos.x - r - 2, pos.y + r - 1);
+          ctx.moveTo(pos.x - r - 2, pos.y - r + 1);
+          ctx.lineTo(pos.x + r + 2, pos.y - r + 1);
+          ctx.lineTo(pos.x, pos.y + r + 2);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
@@ -832,13 +953,14 @@
         ctx.font = '800 ' + Math.max(8, Math.round(r * 0.58)) + 'px -apple-system, BlinkMacSystemFont, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(p.label || '', pos.x, pos.y + (p.team === 'def' ? r * 0.28 : 0.5));
+        ctx.fillText(p.label || '', pos.x, pos.y + (p.team === 'def' ? -r * 0.28 : 0.5));
         ctx.restore();
       }
 
       function render() {
         drawField();
         for (const s of state.strokes) drawStroke(s);
+        for (const s of state.inkStrokes) drawInkStroke(s);
         for (const p of state.players) drawPlayer(p);
       }
 
@@ -893,6 +1015,15 @@
         closePopover();
         const isTouch = e.pointerType === 'touch';
         const norm = pxToNorm(pt.x, pt.y);
+
+        if (state.inkMode) {
+          canvas.setPointerCapture(e.pointerId);
+          const stroke = { id: 'ink_' + Date.now(), team: state.inkTeam, points: [norm] };
+          state.inkStrokes.push(stroke);
+          activeDrag = { type: 'ink', stroke };
+          render();
+          return;
+        }
 
         if (state.armedPlayer && !findPlayerAt(pt.x, pt.y, isTouch)) {
           const snapped = snapCoord(norm.nx, norm.ny);
@@ -966,13 +1097,16 @@
           const nextId = hit ? hit.id : null;
           if (nextId !== hoverPlayerId) {
             hoverPlayerId = nextId;
-            if (!state.armedPlayer && state.tool === 'move') canvas.style.cursor = nextId ? 'grab' : 'default';
+            if (!state.inkMode && !state.armedPlayer && state.tool === 'move') canvas.style.cursor = nextId ? 'grab' : 'default';
             render();
           }
           return;
         }
 
-        if (activeDrag.type === 'player') {
+        if (activeDrag.type === 'ink') {
+          activeDrag.stroke.points.push(norm);
+          render();
+        } else if (activeDrag.type === 'player') {
           const p = state.players.find(pl => pl.id === activeDrag.playerId);
           if (p) {
             const snapped = snapCoord(norm.nx, norm.ny);
@@ -992,293 +1126,4 @@
       });
 
       function finishPointer(e) {
-        pointers.delete(e.pointerId);
-        if (pointers.size < 2) pinchStart = null;
-        if (!activeDrag) return;
-        if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-        if (activeDrag.type === 'player' && activeDrag.moved) pushHistory();
-        else if (activeDrag.type === 'draw') {
-          if (activeDrag.stroke.points.length >= 2) pushHistory();
-          else state.strokes.pop();
-        } else if (activeDrag.type === 'erase' && activeDrag.changed) pushHistory();
-        activeDrag = null;
-        canvas.classList.remove('dragging');
-        setStatus();
-        render();
-      }
-      canvas.addEventListener('pointerup', finishPointer);
-      canvas.addEventListener('pointercancel', finishPointer);
-
-      canvas.addEventListener('wheel', (e) => {
-        e.preventDefault();
-        const pt = getPointerPos(e);
-        setZoom(state.zoom + (e.deltaY < 0 ? 0.12 : -0.12), pt);
-      }, { passive: false });
-
-      canvas.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        const pt = getPointerPos(e);
-        const hit = findPlayerAt(pt.x, pt.y, false);
-        if (hit) openPopoverForPlayer(hit);
-      });
-      canvas.addEventListener('dblclick', (e) => {
-        const pt = getPointerPos(e);
-        const hit = findPlayerAt(pt.x, pt.y, false);
-        if (hit) openPopoverForPlayer(hit);
-      });
-
-      function eraseAt(nx, ny) {
-        const bp = state.players.length;
-        state.players = state.players.filter(p => Math.hypot(p.x - nx, p.y - ny) > 0.04);
-        const bs = state.strokes.length;
-        state.strokes = state.strokes.filter(s => !(s.points || []).some(pt => Math.hypot(pt.x - nx, pt.y - ny) < 0.04));
-        if (state.players.length !== bp || state.strokes.length !== bs) {
-          if (activeDrag) activeDrag.changed = true;
-          render();
-        }
-      }
-
-      function buildChips() {
-        const defBox = document.getElementById('defChips');
-        const offBox = document.getElementById('offChips');
-        defBox.innerHTML = '';
-        offBox.innerHTML = '';
-        DEF_POSITIONS.forEach(lbl => {
-          const b = document.createElement('button');
-          b.className = 'chip def'; b.dataset.team = 'def'; b.dataset.label = lbl; b.textContent = lbl;
-          b.onclick = () => { state.armedPlayer = { team: 'def', label: lbl }; setStatus(); };
-          defBox.appendChild(b);
-        });
-        OFF_POSITIONS.forEach(lbl => {
-          const b = document.createElement('button');
-          b.className = 'chip off'; b.dataset.team = 'off'; b.dataset.label = lbl; b.textContent = lbl;
-          b.onclick = () => { state.armedPlayer = { team: 'off', label: lbl }; setStatus(); };
-          offBox.appendChild(b);
-        });
-      }
-
-      document.getElementById('toggleDockBtn').onclick = () => { dock.classList.toggle('collapsed'); resizeCanvas(); };
-      document.getElementById('themeBtn').onclick = (e) => {
-        state.theme = state.theme === 'board' ? 'turf' : 'board';
-        e.currentTarget.textContent = state.theme === 'board' ? 'Turf' : 'Board';
-        render();
-      };
-      document.getElementById('viewBtn').onclick = (e) => {
-        state.view = state.view === 'full' ? 'box' : 'full';
-        e.currentTarget.textContent = state.view === 'full' ? 'Tight Box' : 'Full Field';
-        render();
-      };
-      document.getElementById('snapBtn').onclick = (e) => {
-        state.snap = !state.snap;
-        e.currentTarget.textContent = state.snap ? 'Snap: ON' : 'Snap: OFF';
-        e.currentTarget.classList.toggle('active', state.snap);
-      };
-      document.getElementById('zoomOutBtn').onclick = () => setZoom(state.zoom - 0.15);
-      document.getElementById('zoomInBtn').onclick = () => setZoom(state.zoom + 0.15);
-      document.getElementById('zoomResetBtn').onclick = () => {
-        state.zoom = 1;
-        state.panX = 0;
-        state.panY = 0;
-        syncZoomLabel();
-        render();
-      };
-      document.getElementById('undoBtn').onclick = () => applyHistory(state.historyIndex - 1);
-      document.getElementById('redoBtn').onclick = () => applyHistory(state.historyIndex + 1);
-      document.getElementById('clearLinesBtn').onclick = () => { state.strokes = []; pushHistory(); render(); };
-      document.getElementById('clearAllBtn').onclick = () => { state.players = []; state.strokes = []; state.selectedPlayerId = null; pushHistory(); render(); };
-
-      document.getElementById('armDefCustom').onclick = () => {
-        state.armedPlayer = { team: 'def', label: (document.getElementById('customLabel').value || 'D').trim().toUpperCase() };
-        setStatus();
-      };
-      document.getElementById('armOffCustom').onclick = () => {
-        state.armedPlayer = { team: 'off', label: (document.getElementById('customLabel').value || 'O').trim().toUpperCase() };
-        setStatus();
-      };
-      document.getElementById('stayInPlace').onchange = (e) => { state.stayInPlace = e.target.checked; };
-
-      document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => {
-        btn.onclick = () => { state.armedPlayer = null; state.tool = btn.dataset.tool; setStatus(); };
-      });
-      document.getElementById('modeToggleBtn').onclick = (e) => {
-        state.freehand = !state.freehand;
-        e.currentTarget.textContent = state.freehand ? 'Freehand' : 'Straight';
-        setStatus();
-      };
-      document.getElementById('strokeWidth').oninput = (e) => { state.strokeWidth = Number(e.target.value) || 3; };
-
-      document.getElementById('popSave').onclick = () => {
-        const p = state.players.find(pl => pl.id === state.editingPlayerId);
-        if (p) { p.label = document.getElementById('popLabel').value.trim().toUpperCase() || p.label; pushHistory(); render(); }
-        closePopover();
-      };
-      document.getElementById('nudgeLeft').onclick = () => nudgeSelected(-1, 0);
-      document.getElementById('nudgeRight').onclick = () => nudgeSelected(1, 0);
-      document.getElementById('nudgeUp').onclick = () => nudgeSelected(0, -1);
-      document.getElementById('nudgeDown').onclick = () => nudgeSelected(0, 1);
-      document.getElementById('popAlignLos').onclick = () => {
-        const p = state.players.find(pl => pl.id === state.editingPlayerId);
-        if (p) { p.y = LOS_NORM_Y; pushHistory(); render(); }
-      };
-      document.getElementById('popTeam').onclick = () => {
-        const p = state.players.find(pl => pl.id === state.editingPlayerId);
-        if (p) { p.team = p.team === 'def' ? 'off' : 'def'; pushHistory(); render(); }
-      };
-      document.getElementById('popDelete').onclick = () => {
-        state.players = state.players.filter(pl => pl.id !== state.editingPlayerId);
-        if (state.selectedPlayerId === state.editingPlayerId) state.selectedPlayerId = null;
-        pushHistory(); render(); closePopover();
-      };
-
-      document.getElementById('notesBtn').onclick = () => { drawer.classList.toggle('open'); renderSavedList(); };
-      document.getElementById('closeDrawerBtn').onclick = () => drawer.classList.remove('open');
-
-      function readSavedPlays() {
-        try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; }
-      }
-      function writeSavedPlays(list) {
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch {}
-      }
-
-      document.getElementById('savePlayBtn').onclick = () => {
-        state.meta = {
-          title: document.getElementById('playTitle').value.trim() || 'Untitled Play',
-          look: document.getElementById('playLook').value.trim(),
-          notes: document.getElementById('playNotes').value.trim()
-        };
-        const list = readSavedPlays();
-        list.unshift({ id: 'play_' + Date.now(), meta: state.meta, players: state.players, strokes: state.strokes });
-        writeSavedPlays(list.slice(0, 30));
-        renderSavedList();
-      };
-      document.getElementById('newBlankBtn').onclick = () => {
-        state.players = []; state.strokes = []; state.selectedPlayerId = null; state.meta = { title: '', look: '', notes: '' };
-        syncMetaInputs(); pushHistory(); render();
-      };
-
-      function renderSavedList() {
-        const box = document.getElementById('savedList');
-        const list = readSavedPlays();
-        box.innerHTML = '';
-        if (!list.length) { box.innerHTML = '<div style="font-size:11px;color:var(--muted);">No saved plays yet.</div>'; return; }
-        list.forEach((item, idx) => {
-          const row = document.createElement('div');
-          row.className = 'saved-item';
-          const title = document.createElement('div');
-          title.className = 'saved-item-title';
-          title.textContent = item.meta?.title || 'Saved Play';
-          const loadBtn = document.createElement('button');
-          loadBtn.className = 'btn'; loadBtn.textContent = 'Load';
-          loadBtn.onclick = () => {
-            state.players = item.players || []; state.strokes = item.strokes || [];
-            state.meta = item.meta || { title: '', look: '', notes: '' };
-            state.selectedPlayerId = null;
-            syncMetaInputs(); pushHistory(); render(); drawer.classList.remove('open');
-          };
-          const delBtn = document.createElement('button');
-          delBtn.className = 'btn danger'; delBtn.textContent = '✕';
-          delBtn.onclick = () => { const next = readSavedPlays(); next.splice(idx, 1); writeSavedPlays(next); renderSavedList(); };
-          row.append(title, loadBtn, delBtn); box.appendChild(row);
-        });
-      }
-
-      document.getElementById('sampleBtn').onclick = () => {
-        state.meta = { title: 'Wing-T Jet Sweep vs 4-3', look: '2nd & 5, Balanced TE', notes: 'Watch pulling guard and WR crack block.' };
-        syncMetaInputs();
-        state.players = [
-          { id: 'o1', team: 'off', label: 'LT', x: 0.375, y: LOS_NORM_Y },
-          { id: 'o2', team: 'off', label: 'LG', x: 0.4375, y: LOS_NORM_Y },
-          { id: 'o3', team: 'off', label: 'C',  x: 0.50, y: LOS_NORM_Y },
-          { id: 'o4', team: 'off', label: 'RG', x: 0.5625, y: LOS_NORM_Y },
-          { id: 'o5', team: 'off', label: 'RT', x: 0.625, y: LOS_NORM_Y },
-          { id: 'o6', team: 'off', label: 'TE', x: 0.70, y: LOS_NORM_Y },
-          { id: 'o7', team: 'off', label: 'WR', x: 0.14, y: LOS_NORM_Y },
-          { id: 'o8', team: 'off', label: 'QB', x: 0.50, y: 0.70 },
-          { id: 'o9', team: 'off', label: 'RB', x: 0.5625, y: 0.80 },
-          { id: 'd1', team: 'def', label: 'DE', x: 0.35, y: 0.50 },
-          { id: 'd2', team: 'def', label: 'DT', x: 0.45, y: 0.50 },
-          { id: 'd3', team: 'def', label: 'DT', x: 0.55, y: 0.50 },
-          { id: 'd4', team: 'def', label: 'DE', x: 0.65, y: 0.50 },
-          { id: 'd5', team: 'def', label: 'LB', x: 0.39, y: 0.40 },
-          { id: 'd6', team: 'def', label: 'MLB',x: 0.50, y: 0.40 },
-          { id: 'd7', team: 'def', label: 'LB', x: 0.61, y: 0.40 },
-          { id: 'd8', team: 'def', label: 'CB', x: 0.14, y: 0.45 },
-          { id: 'd9', team: 'def', label: 'CB', x: 0.86, y: 0.45 },
-          { id: 'd10',team: 'def', label: 'S',  x: 0.50, y: 0.20 }
-        ];
-        state.strokes = [
-          { id: 's1', tool: 'motion', width: 3, points: [{ x: 0.14, y: 0.68 }, { x: 0.52, y: 0.65 }, { x: 0.86, y: 0.54 }] },
-          { id: 's2', tool: 'run',    width: 3, points: [{ x: 0.50, y: 0.70 }, { x: 0.78, y: 0.63 }, { x: 0.92, y: 0.32 }] }
-        ];
-        pushHistory(); render();
-      };
-
-      document.getElementById('exportBtn').onclick = () => {
-        const out = document.createElement('canvas');
-        out.width = canvas.width;
-        out.height = canvas.height + 54 * canvasSize.dpr;
-        const octx = out.getContext('2d');
-        octx.fillStyle = '#0f172a';
-        octx.fillRect(0, 0, out.width, out.height);
-        octx.drawImage(canvas, 0, 0);
-        octx.fillStyle = '#f8fafc';
-        octx.font = '700 ' + (16 * canvasSize.dpr) + 'px -apple-system, sans-serif';
-        const title = document.getElementById('playTitle').value.trim() || 'GridironBoard Play';
-        const look = document.getElementById('playLook').value.trim();
-        octx.fillText(look ? title + ' — ' + look : title, 16 * canvasSize.dpr, out.height - 22 * canvasSize.dpr);
-        const link = document.createElement('a');
-        link.download = (title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'play') + '.png';
-        link.href = out.toDataURL('image/png');
-        link.click();
-      };
-
-      document.getElementById('printBtn').onclick = () => {
-        closePopover();
-        const title = document.getElementById('playTitle').value.trim() || 'GridironBoard Play';
-        const look = document.getElementById('playLook').value.trim();
-        const notes = document.getElementById('playNotes').value.trim();
-        document.getElementById('printTitle').textContent = title;
-        document.getElementById('printMeta').textContent = look || new Date().toLocaleDateString();
-        document.getElementById('printImg').src = canvas.toDataURL('image/png');
-        document.getElementById('printNotes').textContent = notes || 'No scouting notes entered.';
-        window.print();
-      };
-
-      window.addEventListener('keydown', (e) => {
-        if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-        if (e.key === 'v' || e.key === 'V' || e.key === ' ') {
-          e.preventDefault(); state.armedPlayer = null; state.tool = 'move'; setStatus();
-        } else if (e.key === 'Escape') {
-          state.selectedPlayerId = null; closePopover(); render();
-        } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-          e.preventDefault(); applyHistory(state.historyIndex - 1);
-        }
-      });
-
-      function initBoard() {
-        try { buildChips(); } catch {}
-        const isNarrowPortrait = window.matchMedia('(max-width: 640px) and (orientation: portrait)').matches;
-        const isShortLandscape = window.matchMedia('(max-height: 500px) and (orientation: landscape)').matches;
-        if (isNarrowPortrait || isShortLandscape) dock.classList.add('collapsed');
-        syncZoomLabel();
-        pushHistory();
-        setStatus();
-        resizeCanvas();
-        if (typeof ResizeObserver !== 'undefined') {
-          const ro = new ResizeObserver(() => resizeCanvas());
-          ro.observe(stage);
-        }
-      }
-
-      if (document.readyState === 'loading') {
-        window.addEventListener('DOMContentLoaded', initBoard, { once: true });
-      } else {
-        initBoard();
-      }
-      window.addEventListener('load', resizeCanvas);
-      window.addEventListener('resize', resizeCanvas);
-      window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 120));
-    })();
-  </script>
-</body>
-</html>
+        pointers.delete(e.
