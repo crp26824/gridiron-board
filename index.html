@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>GridironBoard v4.3 — Downfield Scouting Whiteboard</title>
+  <title>GridironBoard v4.4 — Downfield Scouting Whiteboard</title>
   <style>
     :root {
       --bg-shell: #0f172a;
@@ -306,12 +306,15 @@
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="brand">Gridiron<span>Board</span> <span style="color:var(--muted);font-weight:600;">v4.3</span></div>
+      <div class="brand">Gridiron<span>Board</span> <span style="color:var(--muted);font-weight:600;">v4.4</span></div>
       <button class="btn" id="toggleDockBtn">Players ◂/▸</button>
       <div class="sep"></div>
       <button class="btn" id="themeBtn">Turf</button>
       <button class="btn" id="viewBtn">Tight Box</button>
       <button class="btn active" id="snapBtn">Snap: ON</button>
+      <button class="btn" id="zoomOutBtn" title="Zoom out">−</button>
+      <button class="btn" id="zoomResetBtn" title="Reset zoom">100%</button>
+      <button class="btn" id="zoomInBtn" title="Zoom in">+</button>
       <div class="sep"></div>
       <button class="btn" id="undoBtn" disabled>Undo</button>
       <button class="btn" id="redoBtn" disabled>Redo</button>
@@ -422,12 +425,12 @@
 
   <script>
     (function () {
-      const STORAGE_KEY = 'gridironboard_v4_3_plays_v1';
+      const STORAGE_KEY = 'gridironboard_v4_4_plays_v1';
       const DEF_POSITIONS = ['DE', 'DT', 'NT', 'LB', 'MLB', 'OLB', 'CB', 'S', 'FS'];
       const OFF_POSITIONS = ['LT', 'LG', 'C', 'RG', 'RT', 'TE', 'WR', 'QB', 'RB', 'FB'];
       const LOS_NORM_Y = 0.58;
-      const SNAP_X_STEPS = 24;
-      const SNAP_Y_STEPS = 20;
+      const SNAP_X_STEPS = 48;
+      const SNAP_Y_STEPS = 24;
 
       const TOOL_STYLES = {
         run:    { color: '#ef4444', widthMul: 1.45, dash: [], arrow: true, type: 'arrow' },
@@ -443,6 +446,9 @@
         theme: 'board',
         view: 'full',
         snap: true,
+        zoom: 1,
+        panX: 0,
+        panY: 0,
         tool: 'move',
         freehand: true,
         strokeWidth: 3,
@@ -453,6 +459,7 @@
         history: [],
         historyIndex: -1,
         meta: { title: '', look: '', notes: '' },
+        selectedPlayerId: null,
         editingPlayerId: null
       };
 
@@ -468,6 +475,8 @@
       let activeDrag = null;
       let hoverPlayerId = null;
       let resizeRaf = 0;
+      const pointers = new Map();
+      let pinchStart = null;
 
       function cloneBoard() {
         return JSON.parse(JSON.stringify({ players: state.players, strokes: state.strokes, meta: state.meta }));
@@ -488,6 +497,7 @@
         state.players = snap.players || [];
         state.strokes = snap.strokes || [];
         state.meta = snap.meta || { title: '', look: '', notes: '' };
+        state.selectedPlayerId = null;
         syncMetaInputs();
         syncUndoRedo();
         render();
@@ -496,6 +506,27 @@
       function syncUndoRedo() {
         document.getElementById('undoBtn').disabled = state.historyIndex <= 0;
         document.getElementById('redoBtn').disabled = state.historyIndex >= state.history.length - 1;
+      }
+
+      function syncZoomLabel() {
+        document.getElementById('zoomResetBtn').textContent = Math.round(state.zoom * 100) + '%';
+      }
+
+      function setZoom(nextZoom, anchorPx) {
+        const clamped = Math.max(0.75, Math.min(2.5, nextZoom));
+        const { w, h } = canvasSize;
+        const ax = anchorPx ? anchorPx.x : w / 2;
+        const ay = anchorPx ? anchorPx.y : h / 2;
+        const ratio = clamped / state.zoom;
+        state.panX = (state.panX + ax - w / 2) * ratio - (ax - w / 2);
+        state.panY = (state.panY + ay - h / 2) * ratio - (ay - h / 2);
+        if (clamped <= 1.01) {
+          state.panX = 0;
+          state.panY = 0;
+        }
+        state.zoom = clamped;
+        syncZoomLabel();
+        render();
       }
 
       function syncMetaInputs() {
@@ -520,7 +551,7 @@
         });
       }
 
-      function getFieldRect() {
+      function getBaseFieldRect() {
         const { w, h } = canvasSize;
         const padX = Math.max(12, w * 0.04);
         const padY = Math.max(14, h * 0.04);
@@ -541,9 +572,21 @@
         return { x, y, w: fw, h: fh };
       }
 
+      function getFieldRect() {
+        const base = getBaseFieldRect();
+        const { w, h } = canvasSize;
+        const cx = w / 2;
+        const cy = h / 2;
+        const fw = base.w * state.zoom;
+        const fh = base.h * state.zoom;
+        const x = cx + (base.x - cx) * state.zoom + state.panX;
+        const y = cy + (base.y - cy) * state.zoom + state.panY;
+        return { x, y, w: fw, h: fh };
+      }
+
       function getPlayerRadius() {
         const f = getFieldRect();
-        return Math.max(12.5, Math.min(17, f.w * 0.045));
+        return Math.max(10.5, Math.min(18, f.w * 0.036));
       }
 
       function normToPx(nx, ny) {
@@ -563,7 +606,7 @@
         if (!state.snap) return { nx, ny };
         const sx = Math.round(nx * SNAP_X_STEPS) / SNAP_X_STEPS;
         let sy = Math.round(ny * SNAP_Y_STEPS) / SNAP_Y_STEPS;
-        if (Math.abs(ny - LOS_NORM_Y) < 0.03) sy = LOS_NORM_Y;
+        if (Math.abs(ny - LOS_NORM_Y) < 0.025) sy = LOS_NORM_Y;
         return { nx: sx, ny: sy };
       }
 
@@ -574,7 +617,7 @@
 
       function findPlayerAt(px, py, isTouch) {
         const r = getPlayerRadius();
-        const hitR = isTouch ? Math.max(32, r + 15) : Math.max(24, r + 8);
+        const hitR = isTouch ? Math.max(26, r + 11) : Math.max(20, r + 7);
         for (let i = state.players.length - 1; i >= 0; i--) {
           const p = state.players[i];
           const pos = normToPx(p.x, p.y);
@@ -693,7 +736,7 @@
         if (!pts.length) return;
 
         ctx.save();
-        const lw = (s.width || 3) * style.widthMul;
+        const lw = (s.width || 3) * style.widthMul * Math.max(0.85, Math.min(1.4, state.zoom));
 
         if (style.type === 'zone' && pts.length >= 2) {
           const p0 = pts[0], p1 = pts[pts.length - 1];
@@ -740,10 +783,10 @@
         const r = getPlayerRadius();
         const isHover = p.id === hoverPlayerId;
         const isDragging = activeDrag && activeDrag.type === 'player' && activeDrag.playerId === p.id;
-        const isEditing = p.id === state.editingPlayerId;
+        const isSelected = p.id === state.selectedPlayerId || p.id === state.editingPlayerId;
 
         ctx.save();
-        if (isDragging || isEditing) {
+        if (isDragging || state.editingPlayerId === p.id) {
           ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
           ctx.lineWidth = 1.5;
           ctx.setLineDash([4, 4]);
@@ -756,9 +799,9 @@
           ctx.setLineDash([]);
         }
 
-        if (isHover || isDragging || isEditing) {
+        if (isHover || isDragging || isSelected) {
           ctx.strokeStyle = '#fde047';
-          ctx.lineWidth = 3;
+          ctx.lineWidth = isSelected || isDragging ? 3 : 2;
           ctx.beginPath();
           ctx.arc(pos.x, pos.y, r + 5, 0, Math.PI * 2);
           ctx.stroke();
@@ -786,7 +829,7 @@
         }
 
         ctx.fillStyle = '#ffffff';
-        ctx.font = '800 ' + Math.max(8.5, Math.round(r * 0.58)) + 'px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.font = '800 ' + Math.max(8, Math.round(r * 0.58)) + 'px -apple-system, BlinkMacSystemFont, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(p.label || '', pos.x, pos.y + (p.team === 'def' ? r * 0.28 : 0.5));
@@ -801,6 +844,7 @@
 
       function openPopoverForPlayer(p) {
         const pos = normToPx(p.x, p.y);
+        state.selectedPlayerId = p.id;
         state.editingPlayerId = p.id;
         document.getElementById('popLabel').value = p.label || '';
         popover.style.left = Math.min(stage.clientWidth - 224, Math.max(8, pos.x + 24)) + 'px';
@@ -817,10 +861,11 @@
       }
 
       function nudgeSelected(dx, dy) {
-        const p = state.players.find(pl => pl.id === state.editingPlayerId);
+        const id = state.editingPlayerId || state.selectedPlayerId;
+        const p = state.players.find(pl => pl.id === id);
         if (!p) return;
-        const stepX = state.snap ? 1 / SNAP_X_STEPS : 0.025;
-        const stepY = state.snap ? 1 / SNAP_Y_STEPS : 0.025;
+        const stepX = state.snap ? 1 / SNAP_X_STEPS : 0.015;
+        const stepY = state.snap ? 1 / SNAP_Y_STEPS : 0.02;
         p.x = Math.max(0, Math.min(1, p.x + dx * stepX));
         p.y = Math.max(0, Math.min(1, p.y + dy * stepY));
         pushHistory();
@@ -829,20 +874,37 @@
 
       canvas.addEventListener('pointerdown', (e) => {
         if (e.button === 2) return;
+        const pt = getPointerPos(e);
+        pointers.set(e.pointerId, pt);
+
+        if (pointers.size === 2) {
+          const vals = Array.from(pointers.values());
+          const dist = Math.hypot(vals[0].x - vals[1].x, vals[0].y - vals[1].y);
+          pinchStart = {
+            dist,
+            zoom: state.zoom,
+            mid: { x: (vals[0].x + vals[1].x) / 2, y: (vals[0].y + vals[1].y) / 2 }
+          };
+          activeDrag = null;
+          closePopover();
+          return;
+        }
+
         closePopover();
         const isTouch = e.pointerType === 'touch';
-        const pt = getPointerPos(e);
         const norm = pxToNorm(pt.x, pt.y);
 
         if (state.armedPlayer && !findPlayerAt(pt.x, pt.y, isTouch)) {
           const snapped = snapCoord(norm.nx, norm.ny);
-          state.players.push({
+          const created = {
             id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
             team: state.armedPlayer.team,
             label: state.armedPlayer.label,
             x: snapped.nx,
             y: snapped.ny
-          });
+          };
+          state.players.push(created);
+          state.selectedPlayerId = created.id;
           pushHistory();
           if (!state.stayInPlace) {
             state.armedPlayer = null;
@@ -856,9 +918,13 @@
         const hitPlayer = findPlayerAt(pt.x, pt.y, isTouch);
         if (state.tool === 'move' || hitPlayer) {
           if (hitPlayer) {
+            state.selectedPlayerId = hitPlayer.id;
             canvas.setPointerCapture(e.pointerId);
             activeDrag = { type: 'player', playerId: hitPlayer.id, moved: false };
             canvas.classList.add('dragging');
+            render();
+          } else if (state.selectedPlayerId) {
+            state.selectedPlayerId = null;
             render();
           }
           return;
@@ -881,6 +947,18 @@
       canvas.addEventListener('pointermove', (e) => {
         const isTouch = e.pointerType === 'touch';
         const pt = getPointerPos(e);
+        if (pointers.has(e.pointerId)) pointers.set(e.pointerId, pt);
+
+        if (pointers.size === 2 && pinchStart) {
+          const vals = Array.from(pointers.values());
+          const dist = Math.hypot(vals[0].x - vals[1].x, vals[0].y - vals[1].y);
+          if (pinchStart.dist > 10) {
+            const nextZoom = pinchStart.zoom * (dist / pinchStart.dist);
+            setZoom(nextZoom, pinchStart.mid);
+          }
+          return;
+        }
+
         const norm = pxToNorm(pt.x, pt.y);
 
         if (!activeDrag) {
@@ -914,6 +992,8 @@
       });
 
       function finishPointer(e) {
+        pointers.delete(e.pointerId);
+        if (pointers.size < 2) pinchStart = null;
         if (!activeDrag) return;
         if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
         if (activeDrag.type === 'player' && activeDrag.moved) pushHistory();
@@ -929,6 +1009,12 @@
       canvas.addEventListener('pointerup', finishPointer);
       canvas.addEventListener('pointercancel', finishPointer);
 
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const pt = getPointerPos(e);
+        setZoom(state.zoom + (e.deltaY < 0 ? 0.12 : -0.12), pt);
+      }, { passive: false });
+
       canvas.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         const pt = getPointerPos(e);
@@ -943,9 +1029,9 @@
 
       function eraseAt(nx, ny) {
         const bp = state.players.length;
-        state.players = state.players.filter(p => Math.hypot(p.x - nx, p.y - ny) > 0.045);
+        state.players = state.players.filter(p => Math.hypot(p.x - nx, p.y - ny) > 0.04);
         const bs = state.strokes.length;
-        state.strokes = state.strokes.filter(s => !(s.points || []).some(pt => Math.hypot(pt.x - nx, pt.y - ny) < 0.045));
+        state.strokes = state.strokes.filter(s => !(s.points || []).some(pt => Math.hypot(pt.x - nx, pt.y - ny) < 0.04));
         if (state.players.length !== bp || state.strokes.length !== bs) {
           if (activeDrag) activeDrag.changed = true;
           render();
@@ -987,10 +1073,19 @@
         e.currentTarget.textContent = state.snap ? 'Snap: ON' : 'Snap: OFF';
         e.currentTarget.classList.toggle('active', state.snap);
       };
+      document.getElementById('zoomOutBtn').onclick = () => setZoom(state.zoom - 0.15);
+      document.getElementById('zoomInBtn').onclick = () => setZoom(state.zoom + 0.15);
+      document.getElementById('zoomResetBtn').onclick = () => {
+        state.zoom = 1;
+        state.panX = 0;
+        state.panY = 0;
+        syncZoomLabel();
+        render();
+      };
       document.getElementById('undoBtn').onclick = () => applyHistory(state.historyIndex - 1);
       document.getElementById('redoBtn').onclick = () => applyHistory(state.historyIndex + 1);
       document.getElementById('clearLinesBtn').onclick = () => { state.strokes = []; pushHistory(); render(); };
-      document.getElementById('clearAllBtn').onclick = () => { state.players = []; state.strokes = []; pushHistory(); render(); };
+      document.getElementById('clearAllBtn').onclick = () => { state.players = []; state.strokes = []; state.selectedPlayerId = null; pushHistory(); render(); };
 
       document.getElementById('armDefCustom').onclick = () => {
         state.armedPlayer = { team: 'def', label: (document.getElementById('customLabel').value || 'D').trim().toUpperCase() };
@@ -1031,6 +1126,7 @@
       };
       document.getElementById('popDelete').onclick = () => {
         state.players = state.players.filter(pl => pl.id !== state.editingPlayerId);
+        if (state.selectedPlayerId === state.editingPlayerId) state.selectedPlayerId = null;
         pushHistory(); render(); closePopover();
       };
 
@@ -1056,7 +1152,7 @@
         renderSavedList();
       };
       document.getElementById('newBlankBtn').onclick = () => {
-        state.players = []; state.strokes = []; state.meta = { title: '', look: '', notes: '' };
+        state.players = []; state.strokes = []; state.selectedPlayerId = null; state.meta = { title: '', look: '', notes: '' };
         syncMetaInputs(); pushHistory(); render();
       };
 
@@ -1076,6 +1172,7 @@
           loadBtn.onclick = () => {
             state.players = item.players || []; state.strokes = item.strokes || [];
             state.meta = item.meta || { title: '', look: '', notes: '' };
+            state.selectedPlayerId = null;
             syncMetaInputs(); pushHistory(); render(); drawer.classList.remove('open');
           };
           const delBtn = document.createElement('button');
@@ -1089,28 +1186,28 @@
         state.meta = { title: 'Wing-T Jet Sweep vs 4-3', look: '2nd & 5, Balanced TE', notes: 'Watch pulling guard and WR crack block.' };
         syncMetaInputs();
         state.players = [
-          { id: 'o1', team: 'off', label: 'LT', x: 0.34, y: LOS_NORM_Y },
-          { id: 'o2', team: 'off', label: 'LG', x: 0.42, y: LOS_NORM_Y },
+          { id: 'o1', team: 'off', label: 'LT', x: 0.375, y: LOS_NORM_Y },
+          { id: 'o2', team: 'off', label: 'LG', x: 0.4375, y: LOS_NORM_Y },
           { id: 'o3', team: 'off', label: 'C',  x: 0.50, y: LOS_NORM_Y },
-          { id: 'o4', team: 'off', label: 'RG', x: 0.58, y: LOS_NORM_Y },
-          { id: 'o5', team: 'off', label: 'RT', x: 0.66, y: LOS_NORM_Y },
-          { id: 'o6', team: 'off', label: 'TE', x: 0.75, y: LOS_NORM_Y },
-          { id: 'o7', team: 'off', label: 'WR', x: 0.12, y: LOS_NORM_Y },
+          { id: 'o4', team: 'off', label: 'RG', x: 0.5625, y: LOS_NORM_Y },
+          { id: 'o5', team: 'off', label: 'RT', x: 0.625, y: LOS_NORM_Y },
+          { id: 'o6', team: 'off', label: 'TE', x: 0.70, y: LOS_NORM_Y },
+          { id: 'o7', team: 'off', label: 'WR', x: 0.14, y: LOS_NORM_Y },
           { id: 'o8', team: 'off', label: 'QB', x: 0.50, y: 0.70 },
-          { id: 'o9', team: 'off', label: 'RB', x: 0.58, y: 0.80 },
-          { id: 'd1', team: 'def', label: 'DE', x: 0.34, y: 0.50 },
-          { id: 'd2', team: 'def', label: 'DT', x: 0.44, y: 0.50 },
-          { id: 'd3', team: 'def', label: 'DT', x: 0.56, y: 0.50 },
-          { id: 'd4', team: 'def', label: 'DE', x: 0.66, y: 0.50 },
-          { id: 'd5', team: 'def', label: 'LB', x: 0.38, y: 0.40 },
+          { id: 'o9', team: 'off', label: 'RB', x: 0.5625, y: 0.80 },
+          { id: 'd1', team: 'def', label: 'DE', x: 0.35, y: 0.50 },
+          { id: 'd2', team: 'def', label: 'DT', x: 0.45, y: 0.50 },
+          { id: 'd3', team: 'def', label: 'DT', x: 0.55, y: 0.50 },
+          { id: 'd4', team: 'def', label: 'DE', x: 0.65, y: 0.50 },
+          { id: 'd5', team: 'def', label: 'LB', x: 0.39, y: 0.40 },
           { id: 'd6', team: 'def', label: 'MLB',x: 0.50, y: 0.40 },
-          { id: 'd7', team: 'def', label: 'LB', x: 0.62, y: 0.40 },
-          { id: 'd8', team: 'def', label: 'CB', x: 0.12, y: 0.45 },
-          { id: 'd9', team: 'def', label: 'CB', x: 0.88, y: 0.45 },
+          { id: 'd7', team: 'def', label: 'LB', x: 0.61, y: 0.40 },
+          { id: 'd8', team: 'def', label: 'CB', x: 0.14, y: 0.45 },
+          { id: 'd9', team: 'def', label: 'CB', x: 0.86, y: 0.45 },
           { id: 'd10',team: 'def', label: 'S',  x: 0.50, y: 0.20 }
         ];
         state.strokes = [
-          { id: 's1', tool: 'motion', width: 3, points: [{ x: 0.12, y: 0.68 }, { x: 0.52, y: 0.65 }, { x: 0.88, y: 0.54 }] },
+          { id: 's1', tool: 'motion', width: 3, points: [{ x: 0.14, y: 0.68 }, { x: 0.52, y: 0.65 }, { x: 0.86, y: 0.54 }] },
           { id: 's2', tool: 'run',    width: 3, points: [{ x: 0.50, y: 0.70 }, { x: 0.78, y: 0.63 }, { x: 0.92, y: 0.32 }] }
         ];
         pushHistory(); render();
@@ -1151,6 +1248,8 @@
         if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
         if (e.key === 'v' || e.key === 'V' || e.key === ' ') {
           e.preventDefault(); state.armedPlayer = null; state.tool = 'move'; setStatus();
+        } else if (e.key === 'Escape') {
+          state.selectedPlayerId = null; closePopover(); render();
         } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
           e.preventDefault(); applyHistory(state.historyIndex - 1);
         }
@@ -1161,6 +1260,7 @@
         const isNarrowPortrait = window.matchMedia('(max-width: 640px) and (orientation: portrait)').matches;
         const isShortLandscape = window.matchMedia('(max-height: 500px) and (orientation: landscape)').matches;
         if (isNarrowPortrait || isShortLandscape) dock.classList.add('collapsed');
+        syncZoomLabel();
         pushHistory();
         setStatus();
         resizeCanvas();
