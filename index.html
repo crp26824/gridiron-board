@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>GridironBoard v4.5.2 — Downfield Scouting Whiteboard</title>
+  <title>GridironBoard v4.5.3 — Downfield Scouting Whiteboard</title>
   <style>
     :root {
       --bg-shell: #0f172a;
@@ -138,7 +138,7 @@
     .stay-toggle input { accent-color: var(--accent); }
 
     .stage { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; background: #0b1220; overflow: hidden; }
-    canvas#board { display: block; width: 100%; height: 100%; cursor: grab; }
+    canvas#board { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
     canvas#board.placing, canvas#board.drawing { cursor: crosshair; }
     canvas#board.dragging { cursor: grabbing; }
 
@@ -161,7 +161,7 @@
       position: absolute; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
       transform: translateX(-50%); max-width: calc(100% - 16px);
       display: flex; align-items: center; gap: 5px; padding: 6px 8px;
-      background: rgba(15, 23, 42, 0.96); backdrop-filter: blur(8px);
+      background: rgba(15, 23, 42, 0.96);
       border: 1px solid var(--border); border-radius: 12px; overflow-x: auto; scrollbar-width: none; z-index: 22;
     }
     .bottom-bar::-webkit-scrollbar { display: none; }
@@ -234,7 +234,7 @@
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="brand">Gridiron<span>Board</span> <span style="color:var(--muted);font-weight:600;">v4.5.2</span></div>
+      <div class="brand">Gridiron<span>Board</span> <span style="color:var(--muted);font-weight:600;">v4.5.3</span></div>
       <button class="btn" id="toggleDockBtn">Players ◂/▸</button>
       <div class="sep"></div>
       <button class="btn" id="themeBtn">Turf</button>
@@ -340,7 +340,7 @@
       window.addEventListener('error', (e) => showErr(e.message || e.error));
       window.addEventListener('unhandledrejection', (e) => showErr(e.reason && e.reason.message ? e.reason.message : e.reason));
 
-      const STORAGE_KEY = 'gridironboard_v4_5_2_plays_v1';
+      const STORAGE_KEY = 'gridironboard_v4_5_3_plays_v1';
       const DEF_POSITIONS = ['DE', 'DT', 'NT', 'LB', 'MLB', 'OLB', 'CB', 'S', 'FS'];
       const OFF_POSITIONS = ['LT', 'LG', 'C', 'RG', 'RT', 'TE', 'WR', 'QB', 'RB', 'FB'];
       const LOS_NORM_Y = 0.58;
@@ -377,9 +377,18 @@
       let canvasSize = { w: 960, h: 540, dpr: 1 };
       let activeDrag = null;
       let hoverPlayerId = null;
-      let resizeRaf = 0;
+      let drawRaf = 0;
+      let resizeTimer = 0;
       const pointers = new Map();
       let pinchStart = null;
+
+      function scheduleRender() {
+        if (drawRaf) return;
+        drawRaf = requestAnimationFrame(() => {
+          drawRaf = 0;
+          render();
+        });
+      }
 
       function cloneBoard() {
         return JSON.parse(JSON.stringify({ players: state.players, strokes: state.strokes, meta: state.meta }));
@@ -398,7 +407,7 @@
         state.players = snap.players || []; state.strokes = snap.strokes || [];
         state.meta = snap.meta || { title: '', look: '', notes: '' };
         state.selectedPlayerId = null;
-        syncMetaInputs(); syncUndoRedo(); render();
+        syncMetaInputs(); syncUndoRedo(); scheduleRender();
       }
       function syncUndoRedo() {
         document.getElementById('undoBtn').disabled = state.historyIndex <= 0;
@@ -417,7 +426,7 @@
         state.panY = (state.panY + ay - h / 2) * ratio - (ay - h / 2);
         if (clamped <= 1.01) { state.panX = 0; state.panY = 0; }
         state.zoom = clamped;
-        syncZoomLabel(); render();
+        syncZoomLabel(); scheduleRender();
       }
       function syncMetaInputs() {
         document.getElementById('playTitle').value = state.meta.title || '';
@@ -427,19 +436,21 @@
 
       function resizeCanvas() {
         if (!ctx || !stage) return;
-        if (resizeRaf) cancelAnimationFrame(resizeRaf);
-        resizeRaf = requestAnimationFrame(() => {
-          resizeRaf = 0;
-          const rect = stage.getBoundingClientRect();
-          const w = Math.max(320, Math.floor(rect.width) || 960);
-          const h = Math.max(240, Math.floor(rect.height) || 540);
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
-          canvasSize = { w, h, dpr };
-          canvas.width = Math.floor(w * dpr);
-          canvas.height = Math.floor(h * dpr);
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          render();
-        });
+        const rect = stage.getBoundingClientRect();
+        const w = Math.max(320, Math.floor(rect.width) || 960);
+        const h = Math.max(240, Math.floor(rect.height) || 540);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        if (w === canvasSize.w && h === canvasSize.h && dpr === canvasSize.dpr) return;
+        canvasSize = { w, h, dpr };
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        scheduleRender();
+      }
+
+      function scheduleResize() {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(resizeCanvas, 60);
       }
 
       function getBaseFieldRect() {
@@ -514,7 +525,7 @@
           state.players.push(created); state.selectedPlayerId = created.id; added++;
         }
         state.inkStrokes = [];
-        if (added > 0) { pushHistory(); render(); return true; }
+        if (added > 0) { pushHistory(); scheduleRender(); return true; }
         return false;
       }
 
@@ -637,15 +648,15 @@
         document.getElementById('popLabel').value = p.label || '';
         popover.style.left = Math.min(stage.clientWidth - 224, Math.max(8, pos.x + 24)) + 'px';
         popover.style.top = Math.min(stage.clientHeight - 154, Math.max(8, pos.y - 28)) + 'px';
-        popover.classList.add('open'); render();
+        popover.classList.add('open'); scheduleRender();
       }
-      function closePopover() { const hadEdit = !!state.editingPlayerId; popover.classList.remove('open'); state.editingPlayerId = null; if (hadEdit) render(); }
+      function closePopover() { const hadEdit = !!state.editingPlayerId; popover.classList.remove('open'); state.editingPlayerId = null; if (hadEdit) scheduleRender(); }
       function nudgeSelected(dx, dy) {
         const p = state.players.find(pl => pl.id === (state.editingPlayerId || state.selectedPlayerId));
         if (!p) return;
         p.x = Math.max(0, Math.min(1, p.x + dx * (state.snap ? 1 / SNAP_X_STEPS : 0.015)));
         p.y = Math.max(0, Math.min(1, p.y + dy * (state.snap ? 1 / SNAP_Y_STEPS : 0.02)));
-        pushHistory(); render();
+        pushHistory(); scheduleRender();
       }
 
       canvas.addEventListener('pointerdown', (e) => {
@@ -659,30 +670,40 @@
         closePopover();
         const isTouch = e.pointerType === 'touch', norm = pxToNorm(pt.x, pt.y);
         if (state.inkMode) {
-          canvas.setPointerCapture(e.pointerId);
+          try { canvas.setPointerCapture(e.pointerId); } catch {}
           const stroke = { id: 'ink_' + Date.now(), team: state.inkTeam, points: [norm] };
-          state.inkStrokes.push(stroke); activeDrag = { type: 'ink', stroke }; render(); return;
+          state.inkStrokes.push(stroke); activeDrag = { type: 'ink', stroke }; scheduleRender(); return;
         }
         if (state.armedPlayer && !findPlayerAt(pt.x, pt.y, isTouch)) {
           const snapped = snapCoord(norm.nx, norm.ny);
           const created = { id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), team: state.armedPlayer.team, label: state.armedPlayer.label, x: snapped.nx, y: snapped.ny };
           state.players.push(created); state.selectedPlayerId = created.id; pushHistory();
           if (!state.stayInPlace) { state.armedPlayer = null; state.tool = 'move'; }
-          setStatus(); render(); return;
+          setStatus(); scheduleRender(); return;
         }
-        const hitPlayer = findPlayerAt(pt.x, pt.y, isTouch);
         if (state.tool === 'move') {
-          if (hitPlayer) { state.selectedPlayerId = hitPlayer.id; canvas.setPointerCapture(e.pointerId); activeDrag = { type: 'player', playerId: hitPlayer.id, moved: false }; canvas.classList.add('dragging'); render(); }
-          else if (state.selectedPlayerId) { state.selectedPlayerId = null; render(); }
+          const hitPlayer = findPlayerAt(pt.x, pt.y, isTouch);
+          if (hitPlayer) {
+            state.selectedPlayerId = hitPlayer.id;
+            try { canvas.setPointerCapture(e.pointerId); } catch {}
+            activeDrag = { type: 'player', playerId: hitPlayer.id, moved: false };
+            canvas.classList.add('dragging'); scheduleRender();
+          } else if (state.selectedPlayerId) {
+            state.selectedPlayerId = null; scheduleRender();
+          }
           return;
         }
-        if (state.tool === 'eraser') { canvas.setPointerCapture(e.pointerId); activeDrag = { type: 'erase', changed: false }; eraseAt(norm.nx, norm.ny); return; }
-        const startNorm = hitPlayer && Math.hypot(hitPlayer.x - norm.nx, hitPlayer.y - norm.ny) < 0.06
+        if (state.tool === 'eraser') {
+          try { canvas.setPointerCapture(e.pointerId); } catch {}
+          activeDrag = { type: 'erase', changed: false }; eraseAt(norm.nx, norm.ny); return;
+        }
+        const hitPlayer = findPlayerAt(pt.x, pt.y, isTouch);
+        const startNorm = hitPlayer && Math.hypot(hitPlayer.x - norm.nx, hitPlayer.y - norm.ny) < 0.08
           ? { x: hitPlayer.x, y: hitPlayer.y }
           : { x: norm.nx, y: norm.ny };
-        canvas.setPointerCapture(e.pointerId);
+        try { canvas.setPointerCapture(e.pointerId); } catch {}
         const stroke = { id: 's_' + Date.now(), tool: state.tool, width: state.strokeWidth, points: [startNorm] };
-        state.strokes.push(stroke); activeDrag = { type: 'draw', stroke, start: startNorm }; render();
+        state.strokes.push(stroke); activeDrag = { type: 'draw', stroke, start: startNorm }; scheduleRender();
       });
 
       canvas.addEventListener('pointermove', (e) => {
@@ -695,31 +716,36 @@
         }
         const norm = pxToNorm(pt.x, pt.y);
         if (!activeDrag) {
-          const hit = findPlayerAt(pt.x, pt.y, isTouch), nextId = hit ? hit.id : null;
-          if (nextId !== hoverPlayerId) { hoverPlayerId = nextId; if (!state.inkMode && !state.armedPlayer && state.tool === 'move') canvas.style.cursor = nextId ? 'grab' : 'default'; render(); }
+          if (isTouch) return;
+          const hit = findPlayerAt(pt.x, pt.y, false), nextId = hit ? hit.id : null;
+          if (nextId !== hoverPlayerId) {
+            hoverPlayerId = nextId;
+            if (!state.inkMode && !state.armedPlayer && state.tool === 'move') canvas.style.cursor = nextId ? 'grab' : 'default';
+            scheduleRender();
+          }
           return;
         }
-        if (activeDrag.type === 'ink') { activeDrag.stroke.points.push(norm); render(); }
+        if (activeDrag.type === 'ink') { activeDrag.stroke.points.push(norm); scheduleRender(); }
         else if (activeDrag.type === 'player') {
           const p = state.players.find(pl => pl.id === activeDrag.playerId);
-          if (p) { const snapped = snapCoord(norm.nx, norm.ny); p.x = snapped.nx; p.y = snapped.ny; activeDrag.moved = true; render(); }
+          if (p) { const snapped = snapCoord(norm.nx, norm.ny); p.x = snapped.nx; p.y = snapped.ny; activeDrag.moved = true; scheduleRender(); }
         } else if (activeDrag.type === 'erase') { eraseAt(norm.nx, norm.ny); }
         else if (activeDrag.type === 'draw') {
           const s = activeDrag.stroke;
           if (state.freehand || TOOL_STYLES[s.tool]?.type === 'zone') s.points.push(norm); else s.points = [activeDrag.start, norm];
-          render();
+          scheduleRender();
         }
       });
 
       function finishPointer(e) {
         pointers.delete(e.pointerId); if (pointers.size < 2) pinchStart = null;
         if (!activeDrag) return;
-        if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+        try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch {}
         if (activeDrag.type === 'ink') { if (state.autoConvertInk) convertInkStrokes([activeDrag.stroke]); }
         else if (activeDrag.type === 'player' && activeDrag.moved) pushHistory();
         else if (activeDrag.type === 'draw') { if (activeDrag.stroke.points.length >= 2) pushHistory(); else state.strokes.pop(); }
         else if (activeDrag.type === 'erase' && activeDrag.changed) pushHistory();
-        activeDrag = null; canvas.classList.remove('dragging'); setStatus(); render();
+        activeDrag = null; canvas.classList.remove('dragging'); setStatus(); scheduleRender();
       }
       canvas.addEventListener('pointerup', finishPointer); canvas.addEventListener('pointercancel', finishPointer);
       canvas.addEventListener('wheel', (e) => { e.preventDefault(); setZoom(state.zoom + (e.deltaY < 0 ? 0.12 : -0.12), getPointerPos(e)); }, { passive: false });
@@ -729,7 +755,7 @@
       function eraseAt(nx, ny) {
         const bp = state.players.length; state.players = state.players.filter(p => Math.hypot(p.x - nx, p.y - ny) > 0.04);
         const bs = state.strokes.length; state.strokes = state.strokes.filter(s => !(s.points || []).some(pt => Math.hypot(pt.x - nx, pt.y - ny) < 0.04));
-        if (state.players.length !== bp || state.strokes.length !== bs) { if (activeDrag) activeDrag.changed = true; render(); }
+        if (state.players.length !== bp || state.strokes.length !== bs) { if (activeDrag) activeDrag.changed = true; scheduleRender(); }
       }
 
       function buildChips() {
@@ -742,36 +768,36 @@
       document.getElementById('toggleDockBtn').onclick = () => {
         if (window.matchMedia('(max-width: 640px) and (orientation: portrait)').matches) dock.classList.toggle('force-open');
         else dock.classList.toggle('collapsed');
-        resizeCanvas();
+        scheduleResize();
       };
-      document.getElementById('themeBtn').onclick = (e) => { state.theme = state.theme === 'board' ? 'turf' : 'board'; e.currentTarget.textContent = state.theme === 'board' ? 'Turf' : 'Board'; render(); };
-      document.getElementById('viewBtn').onclick = (e) => { state.view = state.view === 'full' ? 'box' : 'full'; e.currentTarget.textContent = state.view === 'full' ? 'Tight Box' : 'Full Field'; render(); };
+      document.getElementById('themeBtn').onclick = (e) => { state.theme = state.theme === 'board' ? 'turf' : 'board'; e.currentTarget.textContent = state.theme === 'board' ? 'Turf' : 'Board'; scheduleRender(); };
+      document.getElementById('viewBtn').onclick = (e) => { state.view = state.view === 'full' ? 'box' : 'full'; e.currentTarget.textContent = state.view === 'full' ? 'Tight Box' : 'Full Field'; scheduleRender(); };
       document.getElementById('snapBtn').onclick = (e) => { state.snap = !state.snap; e.currentTarget.textContent = state.snap ? 'Snap: ON' : 'Snap: OFF'; e.currentTarget.classList.toggle('active', state.snap); };
-      document.getElementById('inkModeBtn').onclick = () => { state.inkMode = !state.inkMode; if (state.inkMode) state.armedPlayer = null; setStatus(); render(); };
+      document.getElementById('inkModeBtn').onclick = () => { state.inkMode = !state.inkMode; if (state.inkMode) state.armedPlayer = null; setStatus(); scheduleRender(); };
       document.getElementById('inkTeamDef').onclick = (e) => { state.inkTeam = 'def'; e.currentTarget.classList.add('active'); document.getElementById('inkTeamOff').classList.remove('active'); setStatus(); };
       document.getElementById('inkTeamOff').onclick = (e) => { state.inkTeam = 'off'; e.currentTarget.classList.add('active'); document.getElementById('inkTeamDef').classList.remove('active'); setStatus(); };
       document.getElementById('autoConvertInk').onchange = (e) => { state.autoConvertInk = e.target.checked; };
       document.getElementById('convertInkBtn').onclick = () => convertInkStrokes();
-      document.getElementById('clearInkBtn').onclick = () => { state.inkStrokes = []; render(); };
+      document.getElementById('clearInkBtn').onclick = () => { state.inkStrokes = []; scheduleRender(); };
       document.getElementById('zoomOutBtn').onclick = () => setZoom(state.zoom - 0.15);
       document.getElementById('zoomInBtn').onclick = () => setZoom(state.zoom + 0.15);
-      document.getElementById('zoomResetBtn').onclick = () => { state.zoom = 1; state.panX = 0; state.panY = 0; syncZoomLabel(); render(); };
+      document.getElementById('zoomResetBtn').onclick = () => { state.zoom = 1; state.panX = 0; state.panY = 0; syncZoomLabel(); scheduleRender(); };
       document.getElementById('undoBtn').onclick = () => applyHistory(state.historyIndex - 1);
       document.getElementById('redoBtn').onclick = () => applyHistory(state.historyIndex + 1);
-      document.getElementById('clearLinesBtn').onclick = () => { state.strokes = []; state.inkStrokes = []; pushHistory(); render(); };
-      document.getElementById('clearAllBtn').onclick = () => { state.players = []; state.strokes = []; state.inkStrokes = []; state.selectedPlayerId = null; pushHistory(); render(); };
+      document.getElementById('clearLinesBtn').onclick = () => { state.strokes = []; state.inkStrokes = []; pushHistory(); scheduleRender(); };
+      document.getElementById('clearAllBtn').onclick = () => { state.players = []; state.strokes = []; state.inkStrokes = []; state.selectedPlayerId = null; pushHistory(); scheduleRender(); };
       document.getElementById('armDefCustom').onclick = () => { state.inkMode = false; state.armedPlayer = { team: 'def', label: (document.getElementById('customLabel').value || 'D').trim().toUpperCase() }; setStatus(); };
       document.getElementById('armOffCustom').onclick = () => { state.inkMode = false; state.armedPlayer = { team: 'off', label: (document.getElementById('customLabel').value || 'O').trim().toUpperCase() }; setStatus(); };
       document.getElementById('stayInPlace').onchange = (e) => { state.stayInPlace = e.target.checked; };
       document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => { btn.onclick = () => { state.inkMode = false; state.armedPlayer = null; state.tool = btn.dataset.tool; setStatus(); }; });
       document.getElementById('modeToggleBtn').onclick = (e) => { state.freehand = !state.freehand; e.currentTarget.textContent = state.freehand ? 'Freehand' : 'Straight'; setStatus(); };
       document.getElementById('strokeWidth').oninput = (e) => { state.strokeWidth = Number(e.target.value) || 3; };
-      document.getElementById('popSave').onclick = () => { const p = state.players.find(pl => pl.id === state.editingPlayerId); if (p) { p.label = document.getElementById('popLabel').value.trim().toUpperCase() || p.label; pushHistory(); render(); } closePopover(); };
+      document.getElementById('popSave').onclick = () => { const p = state.players.find(pl => pl.id === state.editingPlayerId); if (p) { p.label = document.getElementById('popLabel').value.trim().toUpperCase() || p.label; pushHistory(); scheduleRender(); } closePopover(); };
       document.getElementById('nudgeLeft').onclick = () => nudgeSelected(-1, 0); document.getElementById('nudgeRight').onclick = () => nudgeSelected(1, 0);
       document.getElementById('nudgeUp').onclick = () => nudgeSelected(0, -1); document.getElementById('nudgeDown').onclick = () => nudgeSelected(0, 1);
-      document.getElementById('popAlignLos').onclick = () => { const p = state.players.find(pl => pl.id === state.editingPlayerId); if (p) { p.y = LOS_NORM_Y; pushHistory(); render(); } };
-      document.getElementById('popTeam').onclick = () => { const p = state.players.find(pl => pl.id === state.editingPlayerId); if (p) { p.team = p.team === 'def' ? 'off' : 'def'; pushHistory(); render(); } };
-      document.getElementById('popDelete').onclick = () => { state.players = state.players.filter(pl => pl.id !== state.editingPlayerId); if (state.selectedPlayerId === state.editingPlayerId) state.selectedPlayerId = null; pushHistory(); render(); closePopover(); };
+      document.getElementById('popAlignLos').onclick = () => { const p = state.players.find(pl => pl.id === state.editingPlayerId); if (p) { p.y = LOS_NORM_Y; pushHistory(); scheduleRender(); } };
+      document.getElementById('popTeam').onclick = () => { const p = state.players.find(pl => pl.id === state.editingPlayerId); if (p) { p.team = p.team === 'def' ? 'off' : 'def'; pushHistory(); scheduleRender(); } };
+      document.getElementById('popDelete').onclick = () => { state.players = state.players.filter(pl => pl.id !== state.editingPlayerId); if (state.selectedPlayerId === state.editingPlayerId) state.selectedPlayerId = null; pushHistory(); scheduleRender(); closePopover(); };
       document.getElementById('notesBtn').onclick = () => { drawer.classList.toggle('open'); renderSavedList(); };
       document.getElementById('closeDrawerBtn').onclick = () => drawer.classList.remove('open');
 
@@ -782,7 +808,7 @@
         const list = readSavedPlays(); list.unshift({ id: 'play_' + Date.now(), meta: state.meta, players: state.players, strokes: state.strokes });
         writeSavedPlays(list.slice(0, 30)); renderSavedList();
       };
-      document.getElementById('newBlankBtn').onclick = () => { state.players = []; state.strokes = []; state.inkStrokes = []; state.selectedPlayerId = null; state.meta = { title: '', look: '', notes: '' }; syncMetaInputs(); pushHistory(); render(); };
+      document.getElementById('newBlankBtn').onclick = () => { state.players = []; state.strokes = []; state.inkStrokes = []; state.selectedPlayerId = null; state.meta = { title: '', look: '', notes: '' }; syncMetaInputs(); pushHistory(); scheduleRender(); };
       function renderSavedList() {
         const box = document.getElementById('savedList'), list = readSavedPlays(); box.innerHTML = '';
         if (!list.length) { box.innerHTML = '<div style="font-size:11px;color:var(--muted);">No saved plays yet.</div>'; return; }
@@ -790,7 +816,7 @@
           const row = document.createElement('div'); row.className = 'saved-item';
           const title = document.createElement('div'); title.className = 'saved-item-title'; title.textContent = item.meta?.title || 'Saved Play';
           const loadBtn = document.createElement('button'); loadBtn.className = 'btn'; loadBtn.textContent = 'Load';
-          loadBtn.onclick = () => { state.players = item.players || []; state.strokes = item.strokes || []; state.inkStrokes = []; state.meta = item.meta || { title: '', look: '', notes: '' }; state.selectedPlayerId = null; syncMetaInputs(); pushHistory(); render(); drawer.classList.remove('open'); };
+          loadBtn.onclick = () => { state.players = item.players || []; state.strokes = item.strokes || []; state.inkStrokes = []; state.meta = item.meta || { title: '', look: '', notes: '' }; state.selectedPlayerId = null; syncMetaInputs(); pushHistory(); scheduleRender(); drawer.classList.remove('open'); };
           const delBtn = document.createElement('button'); delBtn.className = 'btn danger'; delBtn.textContent = '✕';
           delBtn.onclick = () => { const next = readSavedPlays(); next.splice(idx, 1); writeSavedPlays(next); renderSavedList(); };
           row.append(title, loadBtn, delBtn); box.appendChild(row);
@@ -808,7 +834,7 @@
           { id: 'd7', team: 'def', label: 'LB', x: 0.61, y: 0.40 }, { id: 'd8', team: 'def', label: 'CB', x: 0.14, y: 0.45 }, { id: 'd9', team: 'def', label: 'CB', x: 0.86, y: 0.45 }, { id: 'd10', team: 'def', label: 'S', x: 0.50, y: 0.20 }
         ];
         state.strokes = [{ id: 's1', tool: 'motion', width: 3, points: [{ x: 0.14, y: 0.68 }, { x: 0.52, y: 0.65 }, { x: 0.86, y: 0.54 }] }, { id: 's2', tool: 'run', width: 3, points: [{ x: 0.50, y: 0.70 }, { x: 0.78, y: 0.63 }, { x: 0.92, y: 0.32 }] }];
-        state.inkStrokes = []; pushHistory(); render();
+        state.inkStrokes = []; pushHistory(); scheduleRender();
       };
 
       document.getElementById('exportBtn').onclick = () => {
@@ -832,7 +858,7 @@
       window.addEventListener('keydown', (e) => {
         if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
         if (e.key === 'v' || e.key === 'V' || e.key === ' ') { e.preventDefault(); state.inkMode = false; state.armedPlayer = null; state.tool = 'move'; setStatus(); }
-        else if (e.key === 'Escape') { state.selectedPlayerId = null; closePopover(); render(); }
+        else if (e.key === 'Escape') { state.selectedPlayerId = null; closePopover(); scheduleRender(); }
         else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); applyHistory(state.historyIndex - 1); }
       });
 
@@ -841,14 +867,13 @@
           buildChips();
           if (window.matchMedia('(max-height: 500px) and (orientation: landscape)').matches) dock.classList.add('collapsed');
           syncZoomLabel(); pushHistory(); setStatus(); resizeCanvas();
-          if (typeof ResizeObserver !== 'undefined') { const ro = new ResizeObserver(() => resizeCanvas()); ro.observe(stage); }
         } catch (err) { showErr(err && err.message ? err.message : err); }
       }
 
       if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', initBoard, { once: true });
       else initBoard();
       window.addEventListener('load', resizeCanvas);
-      window.addEventListener('resize', resizeCanvas);
+      window.addEventListener('resize', scheduleResize);
       window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 120));
     })();
   </script>
