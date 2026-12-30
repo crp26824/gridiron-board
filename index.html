@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0f172a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>GridironBoard v4.5.3 — Downfield Scouting Whiteboard</title>
+  <title>GridironBoard v4.5.4 — Downfield Scouting Whiteboard</title>
   <style>
     :root {
       --bg-shell: #0f172a;
@@ -234,7 +234,7 @@
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="brand">Gridiron<span>Board</span> <span style="color:var(--muted);font-weight:600;">v4.5.3</span></div>
+      <div class="brand">Gridiron<span>Board</span> <span style="color:var(--muted);font-weight:600;">v4.5.4</span></div>
       <button class="btn" id="toggleDockBtn">Players ◂/▸</button>
       <div class="sep"></div>
       <button class="btn" id="themeBtn">Turf</button>
@@ -340,7 +340,7 @@
       window.addEventListener('error', (e) => showErr(e.message || e.error));
       window.addEventListener('unhandledrejection', (e) => showErr(e.reason && e.reason.message ? e.reason.message : e.reason));
 
-      const STORAGE_KEY = 'gridironboard_v4_5_3_plays_v1';
+      const STORAGE_KEY = 'gridironboard_v4_5_4_plays_v1';
       const DEF_POSITIONS = ['DE', 'DT', 'NT', 'LB', 'MLB', 'OLB', 'CB', 'S', 'FS'];
       const OFF_POSITIONS = ['LT', 'LG', 'C', 'RG', 'RT', 'TE', 'WR', 'QB', 'RB', 'FB'];
       const LOS_NORM_Y = 0.58;
@@ -379,6 +379,7 @@
       let hoverPlayerId = null;
       let drawRaf = 0;
       let resizeTimer = 0;
+      let strokeCountOverride = null;
       const pointers = new Map();
       let pinchStart = null;
 
@@ -407,7 +408,8 @@
         state.players = snap.players || []; state.strokes = snap.strokes || [];
         state.meta = snap.meta || { title: '', look: '', notes: '' };
         state.selectedPlayerId = null;
-        syncMetaInputs(); syncUndoRedo(); scheduleRender();
+        strokeCountOverride = null;
+        syncMetaInputs(); syncUndoRedo(); setStatus(); scheduleRender();
       }
       function syncUndoRedo() {
         document.getElementById('undoBtn').disabled = state.historyIndex <= 0;
@@ -535,10 +537,22 @@
         statusPill.classList.remove('arming', 'ink');
         inkBar.classList.toggle('open', state.inkMode);
         document.getElementById('inkModeBtn').classList.toggle('ink-active', state.inkMode);
-        if (state.inkMode) { statusPill.textContent = 'INK → ' + state.inkTeam.toUpperCase(); statusPill.classList.add('ink'); canvas.classList.add('drawing'); }
-        else if (state.armedPlayer) { statusPill.textContent = 'PLUG ' + state.armedPlayer.team.toUpperCase() + ' ' + state.armedPlayer.label; statusPill.classList.add('arming'); canvas.classList.add('placing'); }
-        else if (state.tool === 'move') { statusPill.textContent = 'MOVE (V)'; }
-        else { statusPill.textContent = state.tool.toUpperCase() + ' (' + (state.freehand ? 'FREE' : 'LINE') + ')'; canvas.classList.add('drawing'); }
+        if (strokeCountOverride !== null) {
+          statusPill.textContent = 'LINES: ' + strokeCountOverride;
+        } else if (state.inkMode) {
+          statusPill.textContent = 'INK → ' + state.inkTeam.toUpperCase();
+          statusPill.classList.add('ink');
+          canvas.classList.add('drawing');
+        } else if (state.armedPlayer) {
+          statusPill.textContent = 'PLUG ' + state.armedPlayer.team.toUpperCase() + ' ' + state.armedPlayer.label;
+          statusPill.classList.add('arming');
+          canvas.classList.add('placing');
+        } else if (state.tool === 'move') {
+          statusPill.textContent = 'MOVE (V)';
+        } else {
+          statusPill.textContent = state.tool.toUpperCase() + ' (' + (state.freehand ? 'FREE' : 'LINE') + ')';
+          canvas.classList.add('drawing');
+        }
         document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => btn.classList.toggle('active', !state.inkMode && !state.armedPlayer && btn.dataset.tool === state.tool));
         document.querySelectorAll('.chip').forEach(ch => ch.classList.toggle('armed', !!(state.armedPlayer && ch.dataset.team === state.armedPlayer.team && ch.dataset.label === state.armedPlayer.label)));
       }
@@ -580,26 +594,52 @@
       }
 
       function drawStroke(s) {
-        const style = TOOL_STYLES[s.tool] || TOOL_STYLES.pass, pts = (s.points || []).map(p => normToPx(p.x, p.y));
-        if (!pts.length) return;
+        if (!ctx) return;
+        const rawPts = s && s.points ? s.points : [];
+        if (rawPts.length < 2) return;
+        const style = TOOL_STYLES[s.tool] || TOOL_STYLES.pass;
+        const pts = rawPts.map(p => normToPx(Number(p.x) || 0, Number(p.y) || 0));
+
         ctx.save();
-        const lw = (s.width || 3) * style.widthMul * Math.max(0.85, Math.min(1.4, state.zoom));
-        if (style.type === 'zone' && pts.length >= 2) {
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        const lw = Math.max(3, (Number(s.width) || 3) * (style.widthMul || 1));
+
+        if (style.type === 'zone') {
           const p0 = pts[0], p1 = pts[pts.length - 1];
-          ctx.fillStyle = style.color; ctx.strokeStyle = style.stroke; ctx.lineWidth = 2; ctx.setLineDash(style.dash);
-          ctx.beginPath(); ctx.ellipse((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, Math.max(26, Math.abs(p1.x - p0.x) / 2), Math.max(18, Math.abs(p1.y - p0.y) / 2), 0, 0, Math.PI * 2);
-          ctx.fill(); ctx.stroke(); ctx.restore(); return;
+          ctx.fillStyle = style.color || 'rgba(56,189,248,0.28)';
+          ctx.strokeStyle = style.stroke || '#38bdf8';
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash(style.dash || [6, 5]);
+          ctx.beginPath();
+          ctx.ellipse(
+            (p0.x + p1.x) / 2,
+            (p0.y + p1.y) / 2,
+            Math.max(26, Math.abs(p1.x - p0.x) / 2),
+            Math.max(18, Math.abs(p1.y - p0.y) / 2),
+            0, 0, Math.PI * 2
+          );
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+          return;
         }
-        ctx.strokeStyle = style.color; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash(style.dash || []);
-        ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+
+        ctx.strokeStyle = style.color || '#facc15';
+        ctx.lineWidth = lw;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.setLineDash(style.dash || []);
+
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
         for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
         ctx.stroke();
-        if (pts.length >= 2) {
-          const prev = pts[Math.max(0, pts.length - 2)], last = pts[pts.length - 1];
-          ctx.setLineDash([]);
-          if (style.type === 'tbar') drawTBar(prev.x, prev.y, last.x, last.y, style.color, lw);
-          else if (style.arrow) drawArrowHead(prev.x, prev.y, last.x, last.y, style.color, 11 + lw);
-        }
+
+        const prev = pts[pts.length - 2], last = pts[pts.length - 1];
+        ctx.setLineDash([]);
+        if (style.type === 'tbar') drawTBar(prev.x, prev.y, last.x, last.y, ctx.strokeStyle, lw);
+        else if (style.arrow !== false) drawArrowHead(prev.x, prev.y, last.x, last.y, ctx.strokeStyle, 12 + lw);
         ctx.restore();
       }
 
@@ -661,6 +701,8 @@
 
       canvas.addEventListener('pointerdown', (e) => {
         if (e.button === 2) return;
+        if (e.cancelable) e.preventDefault();
+        strokeCountOverride = null;
         const pt = getPointerPos(e); pointers.set(e.pointerId, pt);
         if (pointers.size === 2) {
           const vals = Array.from(pointers.values());
@@ -668,6 +710,7 @@
           activeDrag = null; closePopover(); return;
         }
         closePopover();
+        if (state.tool !== 'move') state.selectedPlayerId = null;
         const isTouch = e.pointerType === 'touch', norm = pxToNorm(pt.x, pt.y);
         if (state.inkMode) {
           try { canvas.setPointerCapture(e.pointerId); } catch {}
@@ -743,7 +786,16 @@
         try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch {}
         if (activeDrag.type === 'ink') { if (state.autoConvertInk) convertInkStrokes([activeDrag.stroke]); }
         else if (activeDrag.type === 'player' && activeDrag.moved) pushHistory();
-        else if (activeDrag.type === 'draw') { if (activeDrag.stroke.points.length >= 2) pushHistory(); else state.strokes.pop(); }
+        else if (activeDrag.type === 'draw') {
+          const pts = activeDrag.stroke.points;
+          const dist = pts.length >= 2 ? Math.hypot(pts[pts.length - 1].x - pts[0].x, pts[pts.length - 1].y - pts[0].y) : 0;
+          if (pts.length >= 2 && dist > 0.015) {
+            pushHistory();
+            strokeCountOverride = state.strokes.length;
+          } else {
+            state.strokes.pop();
+          }
+        }
         else if (activeDrag.type === 'erase' && activeDrag.changed) pushHistory();
         activeDrag = null; canvas.classList.remove('dragging'); setStatus(); scheduleRender();
       }
@@ -761,8 +813,8 @@
       function buildChips() {
         const defBox = document.getElementById('defChips'), offBox = document.getElementById('offChips');
         defBox.innerHTML = ''; offBox.innerHTML = '';
-        DEF_POSITIONS.forEach(lbl => { const b = document.createElement('button'); b.className = 'chip def'; b.dataset.team = 'def'; b.dataset.label = lbl; b.textContent = lbl; b.onclick = () => { state.inkMode = false; state.armedPlayer = { team: 'def', label: lbl }; setStatus(); }; defBox.appendChild(b); });
-        OFF_POSITIONS.forEach(lbl => { const b = document.createElement('button'); b.className = 'chip off'; b.dataset.team = 'off'; b.dataset.label = lbl; b.textContent = lbl; b.onclick = () => { state.inkMode = false; state.armedPlayer = { team: 'off', label: lbl }; setStatus(); }; offBox.appendChild(b); });
+        DEF_POSITIONS.forEach(lbl => { const b = document.createElement('button'); b.className = 'chip def'; b.dataset.team = 'def'; b.dataset.label = lbl; b.textContent = lbl; b.onclick = () => { state.inkMode = false; state.armedPlayer = { team: 'def', label: lbl }; strokeCountOverride = null; setStatus(); }; defBox.appendChild(b); });
+        OFF_POSITIONS.forEach(lbl => { const b = document.createElement('button'); b.className = 'chip off'; b.dataset.team = 'off'; b.dataset.label = lbl; b.textContent = lbl; b.onclick = () => { state.inkMode = false; state.armedPlayer = { team: 'off', label: lbl }; strokeCountOverride = null; setStatus(); }; offBox.appendChild(b); });
       }
 
       document.getElementById('toggleDockBtn').onclick = () => {
@@ -773,7 +825,7 @@
       document.getElementById('themeBtn').onclick = (e) => { state.theme = state.theme === 'board' ? 'turf' : 'board'; e.currentTarget.textContent = state.theme === 'board' ? 'Turf' : 'Board'; scheduleRender(); };
       document.getElementById('viewBtn').onclick = (e) => { state.view = state.view === 'full' ? 'box' : 'full'; e.currentTarget.textContent = state.view === 'full' ? 'Tight Box' : 'Full Field'; scheduleRender(); };
       document.getElementById('snapBtn').onclick = (e) => { state.snap = !state.snap; e.currentTarget.textContent = state.snap ? 'Snap: ON' : 'Snap: OFF'; e.currentTarget.classList.toggle('active', state.snap); };
-      document.getElementById('inkModeBtn').onclick = () => { state.inkMode = !state.inkMode; if (state.inkMode) state.armedPlayer = null; setStatus(); scheduleRender(); };
+      document.getElementById('inkModeBtn').onclick = () => { state.inkMode = !state.inkMode; if (state.inkMode) state.armedPlayer = null; strokeCountOverride = null; setStatus(); scheduleRender(); };
       document.getElementById('inkTeamDef').onclick = (e) => { state.inkTeam = 'def'; e.currentTarget.classList.add('active'); document.getElementById('inkTeamOff').classList.remove('active'); setStatus(); };
       document.getElementById('inkTeamOff').onclick = (e) => { state.inkTeam = 'off'; e.currentTarget.classList.add('active'); document.getElementById('inkTeamDef').classList.remove('active'); setStatus(); };
       document.getElementById('autoConvertInk').onchange = (e) => { state.autoConvertInk = e.target.checked; };
@@ -784,12 +836,12 @@
       document.getElementById('zoomResetBtn').onclick = () => { state.zoom = 1; state.panX = 0; state.panY = 0; syncZoomLabel(); scheduleRender(); };
       document.getElementById('undoBtn').onclick = () => applyHistory(state.historyIndex - 1);
       document.getElementById('redoBtn').onclick = () => applyHistory(state.historyIndex + 1);
-      document.getElementById('clearLinesBtn').onclick = () => { state.strokes = []; state.inkStrokes = []; pushHistory(); scheduleRender(); };
-      document.getElementById('clearAllBtn').onclick = () => { state.players = []; state.strokes = []; state.inkStrokes = []; state.selectedPlayerId = null; pushHistory(); scheduleRender(); };
-      document.getElementById('armDefCustom').onclick = () => { state.inkMode = false; state.armedPlayer = { team: 'def', label: (document.getElementById('customLabel').value || 'D').trim().toUpperCase() }; setStatus(); };
-      document.getElementById('armOffCustom').onclick = () => { state.inkMode = false; state.armedPlayer = { team: 'off', label: (document.getElementById('customLabel').value || 'O').trim().toUpperCase() }; setStatus(); };
+      document.getElementById('clearLinesBtn').onclick = () => { state.strokes = []; state.inkStrokes = []; strokeCountOverride = 0; pushHistory(); setStatus(); scheduleRender(); };
+      document.getElementById('clearAllBtn').onclick = () => { state.players = []; state.strokes = []; state.inkStrokes = []; state.selectedPlayerId = null; strokeCountOverride = null; pushHistory(); setStatus(); scheduleRender(); };
+      document.getElementById('armDefCustom').onclick = () => { state.inkMode = false; state.armedPlayer = { team: 'def', label: (document.getElementById('customLabel').value || 'D').trim().toUpperCase() }; strokeCountOverride = null; setStatus(); };
+      document.getElementById('armOffCustom').onclick = () => { state.inkMode = false; state.armedPlayer = { team: 'off', label: (document.getElementById('customLabel').value || 'O').trim().toUpperCase() }; strokeCountOverride = null; setStatus(); };
       document.getElementById('stayInPlace').onchange = (e) => { state.stayInPlace = e.target.checked; };
-      document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => { btn.onclick = () => { state.inkMode = false; state.armedPlayer = null; state.tool = btn.dataset.tool; setStatus(); }; });
+      document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => { btn.onclick = () => { state.inkMode = false; state.armedPlayer = null; state.tool = btn.dataset.tool; strokeCountOverride = null; setStatus(); }; });
       document.getElementById('modeToggleBtn').onclick = (e) => { state.freehand = !state.freehand; e.currentTarget.textContent = state.freehand ? 'Freehand' : 'Straight'; setStatus(); };
       document.getElementById('strokeWidth').oninput = (e) => { state.strokeWidth = Number(e.target.value) || 3; };
       document.getElementById('popSave').onclick = () => { const p = state.players.find(pl => pl.id === state.editingPlayerId); if (p) { p.label = document.getElementById('popLabel').value.trim().toUpperCase() || p.label; pushHistory(); scheduleRender(); } closePopover(); };
@@ -808,7 +860,7 @@
         const list = readSavedPlays(); list.unshift({ id: 'play_' + Date.now(), meta: state.meta, players: state.players, strokes: state.strokes });
         writeSavedPlays(list.slice(0, 30)); renderSavedList();
       };
-      document.getElementById('newBlankBtn').onclick = () => { state.players = []; state.strokes = []; state.inkStrokes = []; state.selectedPlayerId = null; state.meta = { title: '', look: '', notes: '' }; syncMetaInputs(); pushHistory(); scheduleRender(); };
+      document.getElementById('newBlankBtn').onclick = () => { state.players = []; state.strokes = []; state.inkStrokes = []; state.selectedPlayerId = null; state.meta = { title: '', look: '', notes: '' }; strokeCountOverride = null; syncMetaInputs(); pushHistory(); setStatus(); scheduleRender(); };
       function renderSavedList() {
         const box = document.getElementById('savedList'), list = readSavedPlays(); box.innerHTML = '';
         if (!list.length) { box.innerHTML = '<div style="font-size:11px;color:var(--muted);">No saved plays yet.</div>'; return; }
@@ -816,7 +868,7 @@
           const row = document.createElement('div'); row.className = 'saved-item';
           const title = document.createElement('div'); title.className = 'saved-item-title'; title.textContent = item.meta?.title || 'Saved Play';
           const loadBtn = document.createElement('button'); loadBtn.className = 'btn'; loadBtn.textContent = 'Load';
-          loadBtn.onclick = () => { state.players = item.players || []; state.strokes = item.strokes || []; state.inkStrokes = []; state.meta = item.meta || { title: '', look: '', notes: '' }; state.selectedPlayerId = null; syncMetaInputs(); pushHistory(); scheduleRender(); drawer.classList.remove('open'); };
+          loadBtn.onclick = () => { state.players = item.players || []; state.strokes = item.strokes || []; state.inkStrokes = []; state.meta = item.meta || { title: '', look: '', notes: '' }; state.selectedPlayerId = null; strokeCountOverride = null; syncMetaInputs(); pushHistory(); setStatus(); scheduleRender(); drawer.classList.remove('open'); };
           const delBtn = document.createElement('button'); delBtn.className = 'btn danger'; delBtn.textContent = '✕';
           delBtn.onclick = () => { const next = readSavedPlays(); next.splice(idx, 1); writeSavedPlays(next); renderSavedList(); };
           row.append(title, loadBtn, delBtn); box.appendChild(row);
@@ -834,7 +886,7 @@
           { id: 'd7', team: 'def', label: 'LB', x: 0.61, y: 0.40 }, { id: 'd8', team: 'def', label: 'CB', x: 0.14, y: 0.45 }, { id: 'd9', team: 'def', label: 'CB', x: 0.86, y: 0.45 }, { id: 'd10', team: 'def', label: 'S', x: 0.50, y: 0.20 }
         ];
         state.strokes = [{ id: 's1', tool: 'motion', width: 3, points: [{ x: 0.14, y: 0.68 }, { x: 0.52, y: 0.65 }, { x: 0.86, y: 0.54 }] }, { id: 's2', tool: 'run', width: 3, points: [{ x: 0.50, y: 0.70 }, { x: 0.78, y: 0.63 }, { x: 0.92, y: 0.32 }] }];
-        state.inkStrokes = []; pushHistory(); scheduleRender();
+        state.inkStrokes = []; strokeCountOverride = state.strokes.length; pushHistory(); setStatus(); scheduleRender();
       };
 
       document.getElementById('exportBtn').onclick = () => {
@@ -857,7 +909,7 @@
 
       window.addEventListener('keydown', (e) => {
         if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
-        if (e.key === 'v' || e.key === 'V' || e.key === ' ') { e.preventDefault(); state.inkMode = false; state.armedPlayer = null; state.tool = 'move'; setStatus(); }
+        if (e.key === 'v' || e.key === 'V' || e.key === ' ') { e.preventDefault(); state.inkMode = false; state.armedPlayer = null; state.tool = 'move'; strokeCountOverride = null; setStatus(); }
         else if (e.key === 'Escape') { state.selectedPlayerId = null; closePopover(); scheduleRender(); }
         else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); applyHistory(state.historyIndex - 1); }
       });
